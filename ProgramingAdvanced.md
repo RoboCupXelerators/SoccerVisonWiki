@@ -108,6 +108,11 @@ print(UnitedPosition.RobotBallPos())
 
 上面的结果表示：球在机器人正前方 **7.2cm**，左右偏移 **0cm**。
 
+#### ⚽ `RobotBallAngle`：球相对机器人（机体坐标系）的角度
+
+- **返回**：`int`（单位 °）
+- **含义**：根据视觉的 `ball_pos=[x, y]` 计算角度，常用于“对准球”的控制。
+
 ### 🧩 `RobotChassisPos`：获取底盘在 _机体坐标系_ 下的位置
 ```python
     def RobotChassisPos(self):
@@ -126,6 +131,11 @@ print(UnitedPosition.RobotChassisPos())
 
 上面的第一组数据表示：有一个底盘在机器人正前方 **9.2cm**。
 
+#### 🤖 `RobotChassisAngle`：其他底盘相对机器人角度列表
+
+- **返回**：`list[int]`（每个元素是一个角度）
+- **说明**：对视觉检测到的每个底盘计算一个相对角度。
+
 ### 🏟️ 场地坐标系（Field Frame）
 
 ### 📍 `FieldRobotPos`：获取机器人在 _场地坐标系_ 下的位置
@@ -142,6 +152,35 @@ print(UnitedPosition.FieldRobotPos())
 
 上面的结果表示：机器人在场地坐标 **X=90.3cm，Y=0cm** 的位置，航向角约为 **1.32°**。
 
+#### 📍⚽ `FieldBallPos`：球在场地坐标系下的绝对位置
+
+- **返回**：`[x, y]`（cm）
+- **哨兵值**：同上：`0xfff`（无球）、`0xddd`（抱球）
+
+#### 🧭⚽ `FieldBallAngle`：球在场地坐标系下的绝对角度（叠加航向）
+
+- **返回**：`int`（单位 °，范围约 `0~360`）
+- **计算**：`(RelBallAngle() + compass()) % 360`
+
+#### 📐⚽ `FieldBallDistance`：球与机器人的距离
+
+- **返回**：`float | int`
+- **哨兵值**：
+  - `0xfff`：没看到球 / 无效
+  - `0xddd`：判断为“已抱球/已抓球”（CatchBall）
+
+示例：
+
+```python
+dist = UnitedPosition.AbsBallDistance()
+if dist == 0xfff:
+    print("No ball")
+elif dist == 0xddd:
+    print("Catch ball")
+else:
+    print(f"Ball distance = {dist:.1f} cm")
+```
+
 ### 🧭 `FieldChassisPos`：获取其他底盘在 _场地坐标系_ 下的位置
 获取 `所有底盘（不包含自己）` 在场地坐标系下的位置。输出示例：
 ```python
@@ -156,6 +195,11 @@ print(UnitedPosition.FieldChassisPos())
 - 第 1 项：**Y**（cm）
 
 上面的第一组数据表示：有一个底盘在场地坐标 **X=9.2cm，Y=0.0cm**。
+
+#### 🧭🤖 `FieldChassisAngle`：其他底盘在场地坐标系下的绝对角度列表
+
+- **返回**：`list[int]`
+- **计算**：`RelChassisAngle()` 的每个角度叠加 `compass()`。
 
 ### 🧩 其他常用方法（Positions）
 
@@ -272,50 +316,6 @@ def Pos2Angle(self, lInputPos: list, lAimPos: list) -> int:
   - `lInputPos=[x, y]` 起点
   - `lAimPos=[x, y]` 终点
 - **返回**：`int` 角度（单位 °）
-
-#### ⚽ `RelBallAngle`：球相对机器人（机体坐标系）的角度
-
-- **返回**：`int`（单位 °）
-- **含义**：根据视觉的 `ball_pos=[x, y]` 计算角度，常用于“对准球”的控制。
-
-#### 🧭⚽ `AbsBallAngle`：球在场地坐标系下的绝对角度（叠加航向）
-
-- **返回**：`int`（单位 °，范围约 `0~360`）
-- **计算**：`(RelBallAngle() + compass()) % 360`
-
-#### 📐⚽ `AbsBallDistance`：球与机器人的距离
-
-- **返回**：`float | int`
-- **哨兵值**：
-  - `0xfff`：没看到球 / 无效
-  - `0xddd`：判断为“已抱球/已抓球”（CatchBall）
-
-示例：
-
-```python
-dist = UnitedPosition.AbsBallDistance()
-if dist == 0xfff:
-    print("No ball")
-elif dist == 0xddd:
-    print("Catch ball")
-else:
-    print(f"Ball distance = {dist:.1f} cm")
-```
-
-#### 📍⚽ `AbsBallPos`：球在场地坐标系下的绝对位置
-
-- **返回**：`[x, y]`（cm）
-- **哨兵值**：同上：`0xfff`（无球）、`0xddd`（抱球）
-
-#### 🤖 `RelChassisAngle`：其他底盘相对机器人角度列表
-
-- **返回**：`list[int]`（每个元素是一个角度）
-- **说明**：对视觉检测到的每个底盘计算一个相对角度。
-
-#### 🧭🤖 `AbsChassisAngle`：其他底盘在场地坐标系下的绝对角度列表
-
-- **返回**：`list[int]`
-- **计算**：`RelChassisAngle()` 的每个角度叠加 `compass()`。
 
 #### 🧭🧱 `RestrictedArea`：限制区/撞墙保护（会直接控制底盘）
 
