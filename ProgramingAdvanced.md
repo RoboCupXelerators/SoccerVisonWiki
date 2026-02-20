@@ -11,7 +11,7 @@
 
 在观看本文档前，你必须要了解：
 
-- 📜 [**组委会提供的规则**](/rules/2025_Brazil_rules.pdf)
+- 📜 **组委会提供的规则**
 
 - 💻 如何使用一台电脑
 
@@ -99,10 +99,6 @@ UnitedPosition = Positions()
 `UnitedPosition` 就是你接下来会频繁使用的对象，其中包含很多实用的 **方法（methods）/ 功能函数**。
 
 ### ⚽ `RobotBallPos`：获取球在 _机体坐标系_ 下的位置
-```python
-    def RobotBallPos(self):
-        return self.vision_data["ball_pos"]
-```
 获取 `球` 在机体坐标系下的位置。输出示例：
 ```python
 print(UnitedPosition.RobotBallPos())
@@ -133,30 +129,6 @@ print(UnitedPosition.RobotChassisPos())
 ### 🏟️ 场地坐标系（Field Frame）
 
 ### 📍 `FieldRobotPos`：获取机器人在 _场地坐标系_ 下的位置
-```python
-    def FieldRobotPos(self, lower: bool | None = False):
-        _distance = self.direct_distance()
-        if _distance == [0xfff,0xfff,0xfff,0xfff]:
-            chassis.stop()
-            return [0xfff,0xfff,0xfff]
-        if (_distance[0]+_distance[2]) < (cfg.Bounds.Long)*self.LidarScale*self.BoundsScale:
-            if _distance[0] > _distance[2]:
-                Y = cfg.Bounds.Long*self.LidarScale/2 - _distance[0]
-            else:
-                Y = _distance[2] - cfg.Bounds.Long*self.LidarScale/2
-        else:
-            Y = ((cfg.Bounds.Long*self.LidarScale/2 - _distance[0]) + (_distance[2] - cfg.Bounds.Long*self.LidarScale/2))/2
-        if _distance[1]+_distance[3] < (cfg.Bounds.Short - 50)*self.LidarScale*self.BoundsScale:
-            if _distance[1] > _distance[3]:
-                X = -(cfg.Bounds.Short*self.LidarScale/2 - _distance[1])
-            else:
-                X = -(_distance[3] - cfg.Bounds.Short*self.LidarScale/2)
-        else:
-            X = -((cfg.Bounds.Short*self.LidarScale/2 - _distance[1]) + (_distance[3] - cfg.Bounds.Short*self.LidarScale/2))/2
-        self.LidarPos = [Y/10,X/10,compass()]
-        logger.info("[Absolute] Robot Position: %s"%self.LidarPos)
-        return self.LidarPos
-```
 获取 `自己（机器人）` 在场地坐标系下的位置。输出示例：
 ```python
 print(UnitedPosition.FieldRobotPos())
@@ -171,33 +143,6 @@ print(UnitedPosition.FieldRobotPos())
 上面的结果表示：机器人在场地坐标 **X=90.3cm，Y=0cm** 的位置，航向角约为 **1.32°**。
 
 ### 🧭 `FieldChassisPos`：获取其他底盘在 _场地坐标系_ 下的位置
-```python
-    def FieldChassisPos(self):
-        ChassisRawList = self._Get_Chassis_Pos()
-        SelfX,SelfY,SelfZ = self.Field_Robot_Pos()
-        OutputDistanceList = []
-        for c in ChassisRawList:
-            cDistance = math.sqrt(c[0]**2 + c[1]**2)
-            if c[1] == 0:
-                ChassisRltAngle = 0
-            try:
-                ChassisRltAngle =  -int(math.degrees(math.atan2(c[0],c[1])) - 90)
-            except ZeroDivisionError:
-                ChassisRltAngle =  0
-            ChassisAngleAngle = ChassisRltAngle + SelfZ
-            if ChassisAngleAngle > 360:
-                ChassisAbsAngle = ChassisAngleAngle - 360
-            else:
-                ChassisAbsAngle = ChassisAngleAngle
-            AbsChassisCache = [
-                cDistance * math.sin(math.radians(ChassisAbsAngle)) + SelfY,
-                cDistance * math.cos(math.radians(ChassisAbsAngle)) + SelfX,
-                c[2],
-                c[3]
-                ]
-            OutputDistanceList.append(AbsChassisCache)
-        return OutputDistanceList
-```
 获取 `所有底盘（不包含自己）` 在场地坐标系下的位置。输出示例：
 ```python
 print(UnitedPosition.FieldChassisPos())
