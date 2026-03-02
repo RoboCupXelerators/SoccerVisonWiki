@@ -3,9 +3,7 @@
 <!-- 在这里可以添加一些徽章，例如构建状态、许可证等 -->
 [![LICENSE](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 
-<img src="/.images/AIS.jpg" alt="Logo">
-
-> 集成坐标系统入门指南
+> 📝 还没想好放啥
 
 ## ✨ 介绍
 
