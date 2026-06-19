@@ -125,7 +125,7 @@ D:/Github/
 ├── 📁 代码仓库（纯代码，无数据）
 │   ├── Software/              # 机器人控制 + MLP 推理
 │   ├── TreeDiagramDataset/    # 数据集工具 + MLP 训练
-│   ├── SoccerSimulator/       # Unity 仿真器
+│   ├── SoccerSimulatorForXels/# Unity 仿真器
 │   ├── GPT-SoVITS/            # 语音合成（仅保留活跃版本）
 │   └── SoccerVisonWiki/       # 技术文档
 │
@@ -144,6 +144,30 @@ D:/Github/
     ├── release/               # 发布版本（归档）
     └── Xelerator-Soccer-OpenSource/  # 确认是否需要保留
 ```
+
+### 当前 MLP 地基职责树
+
+```text
+D:/Github/
+│
+├── Software/
+│   ├── src/mlp/contracts.py        # DeployObservationV1 / DecisionPacketV1
+│   ├── src/mlp/state_encoder.py    # 44 维部署观测编码
+│   ├── src/mlp/model.py            # legacy_action / decision_packet 两种输出
+│   ├── src/mlp/inference.py        # 推理循环与频率控制
+│   └── src/mlp/skill_executor.py   # 高层决策包到现有控制栈
+│
+├── SoccerSimulatorForXels/
+│   ├── XelUdpBridge                # 快速状态/命令链路
+│   ├── XelCameraStream             # MJPEG -> YOLO 真实视觉链路
+│   └── training truth/reset state  # reward / critic / teacher / debug
+│
+└── SoccerVisonWiki/
+    ├── MLP 策略训练实践报告         # 队内技术说明
+    └── project_health_analysis.md  # 仓库边界与工程治理说明
+```
+
+这张树只描述“职责边界”。推理真正需要的是 `Software` 中的部署观测、状态编码、模型输出和技能执行；模拟器和 Wiki 分别提供环境与知识沉淀，不应该混进模型推理主路径。
 
 ---
 

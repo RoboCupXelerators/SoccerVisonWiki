@@ -71,6 +71,33 @@ MLP 策略训练的目标不是直接取代所有底层控制，而是让模型�
 
 ## 四、MLP 策略链路设计
 
+当前 MLP 地基采用两条主链路：一条给策略快速闭环，一条给训练、评估和真实视觉压力测试。
+
+```text
+轻量策略链路:
+Unity / LunaPre / Vision
+    -> DeployObservationV1
+    -> StateEncoder(44)
+    -> MLPActor
+    -> DecisionPacketV1
+    -> SkillExecutor
+    -> 现有底盘与外设控制函数
+
+YOLO 真实视觉链路:
+Unity Camera / Real Camera
+    -> YOLO / vision service
+    -> visible + age + confidence
+    -> DeployObservationV1
+    -> StateEncoder(44)
+
+训练真值链路:
+Unity truth / reset / episode state
+    -> TruthStateV1 / ResetScenarioV1 / EpisodeStatusV1
+    -> reward / critic / teacher / debug
+```
+
+这个划分的核心原则是：actor 只看部署时也能得到的观测；真值、reset 和 episode 状态只服务于训练基础设施，不直接喂给模型。
+
 ### 4.1 部署对齐观测
 
 训练 MLP 的关键不是把模拟器中的全部真值都喂给模型，而是让模型看到的输入尽量接近真实比赛中机器人能够获得的信息。项目中使用 `DeployObservationV1` 表示 actor 可见的观测，主要包含：
@@ -78,7 +105,7 @@ MLP 策略训练的目标不是直接取代所有底层控制，而是让模型�
 - 自身场地坐标：`self_x`、`self_y`、`self_yaw`
 - 自身速度：`self_vx`、`self_vy`、`self_wz`
 - 球的相对位置：`ball_rel_x`、`ball_rel_y`
-- 球是否可见、数据年龄、是否持球
+- 球是否可见、数据年龄、检测置信度、是否持球
 - 四个方向的边界距离
 - 敌方机器人相对位置、可见性、年龄和置信度
 - 球门、队友、裁判状态、角色和历史动作信息
@@ -87,7 +114,7 @@ MLP 策略训练的目标不是直接取代所有底层控制，而是让模型�
 
 ### 4.2 状态编码
 
-`StateEncoder` 将 `DeployObservationV1` 编码为固定长度向量。当前配置中 `state_dim = 35`，其组成如下：
+`StateEncoder` 将 `DeployObservationV1` 编码为固定长度向量。当前配置中 `state_dim = 44`，其组成如下：
 
 | 类别 | 维度 | 说明 |
 |---|---:|---|
@@ -95,8 +122,8 @@ MLP 策略训练的目标不是直接取代所有底层控制，而是让模型�
 | 自身速度 | 3 | vx、vy、wz |
 | 球相对位置 | 2 | ball_rel_x、ball_rel_y |
 | 持球状态 | 1 | has_ball |
-| 球可见性与年龄 | 2 | visible、age |
-| 敌方机器人 | 12 | 最多 4 个，每个 3 维 |
+| 球观测质量 | 3 | visible、age、confidence |
+| 敌方机器人 | 20 | 最多 4 个，每个 rel_x、rel_y、visible、age、confidence |
 | 边界距离 | 4 | 前、左、后、右 |
 | 球门方向 | 2 | 指向目标球门的方向 |
 | 比赛状态 | 3 | referee、penalty、role |
@@ -109,23 +136,27 @@ MLP 策略训练的目标不是直接取代所有底层控制，而是让模型�
 `model.py` 中定义了 Actor-Critic 结构。Actor 和 Critic 都使用多层感知机，默认隐藏层为：
 
 ```text
-35 -> 128 -> 64 -> 32
+44 -> 128 -> 64 -> 32
 ```
 
 Actor 输出分为两类：
 
-- 连续动作头：输出 `vx`、`vy`、`wz` 三个速度相关动作。
-- 离散动作头：输出 `kick`、`dribble` 两个外设动作概率。
+- `legacy_action`：兼容旧训练脚本，输出 `vx`、`vy`、`wz`、`kick`、`dribble`。
+- `decision_packet`：输出高层策略包，包括 6 个连续字段和 4 个离散意图头。
 
 Critic 输出当前状态价值，用于 PPO 计算优势函数和更新策略。
 
-当前训练脚本中的动作空间仍是：
+新的主路线是 `DecisionPacketV1`：
 
 ```text
-[vx, vy, wz, kick, dribble]
+continuous:
+  target_x, target_y, target_yaw, move_gain, decision_horizon, confidence
+
+categorical:
+  intent_id, face_mode, dribble_mode, shoot_intent
 ```
 
-但项目路线图已经明确，长期目标应从低层速度控制升级为高层 `DecisionPacketV1`，即输出类似 `SearchBall`、`ApproachBall`、`CarryBallToPose`、`Shoot`、`AvoidWall` 等策略意图，再由 `SkillExecutor` 调用现有的 `LockBallSlip`、`Pos2Pos`、`ShootBall` 等控制函数。
+`DecisionPacketV1` 对应类似 `SearchBall`、`ApproachBall`、`CarryBallToPose`、`Shoot`、`AvoidWall` 等策略意图，再由 `SkillExecutor` 调用现有的 `LockBallSlip`、`Pos2Pos`、`ShootBall` 等控制函数。旧的低层动作输出仍保留，但只作为兼容路径和对照实验。
 
 ## 五、训练流程
 
@@ -248,13 +279,14 @@ total_loss = continuous_loss + discrete_loss
 从代码结构看，当前成果主要是训练框架已经搭好，而不是已经得到一个可以完全替代人工策略的成熟模型。主要进展包括：
 
 - 明确了部署对齐观测契约。
-- 实现了 35 维状态编码。
+- 实现了 44 维状态编码，并加入球和敌方观测质量字段。
 - 实现了 Actor-Critic MLP 网络。
+- 实现了 `legacy_action` 与 `decision_packet` 两种 Actor 输出模式。
 - 实现了 Gym 环境包装。
 - 实现了教师策略采样和行为克隆训练。
 - 实现了 PPO 训练脚本。
 - 实现了 MLP 推理与现有控制栈的连接。
-- 初步设计了 `DecisionPacketV1` 和 `SkillExecutor`。
+- 落地了 `DecisionPacketV1` 与 `SkillExecutor` 的基础连接。
 
 这使后续训练不需要从零开始搭基础设施，可以围绕数据质量、奖励函数和动作空间继续迭代。
 
@@ -262,12 +294,12 @@ total_loss = continuous_loss + discrete_loss
 
 ### 7.1 动作空间仍偏底层
 
-当前 MLP 默认输出仍是 `[vx, vy, wz, kick, dribble]`。这种输出方式可以训练，但容易让模型承担过多底盘控制细节。更合理的方式是让模型输出高层策略意图，例如“去哪里”“面向哪里”“是否运球”“是否射门”，再交给现有 PID 和技能执行器完成运动控制。
+当前 MLP 已经具备 `decision_packet` 输出地基，但旧训练数据和部分脚本仍会使用 `[vx, vy, wz, kick, dribble]` 兼容路径。这种输出方式可以训练，但容易让模型承担过多底盘控制细节。更合理的方式是让模型输出高层策略意图，例如“去哪里”“面向哪里”“是否运球”“是否射门”，再交给现有 PID 和技能执行器完成运动控制。
 
 改进方向：
 
-- 将模型输出从 5 维低层动作升级为 `DecisionPacketV1`。
-- 让 `SkillExecutor` 统一执行 `SearchBall`、`ApproachBall`、`CarryBallToPose`、`Shoot` 等技能。
+- 让新训练数据优先标注和学习 `DecisionPacketV1`。
+- 继续让 `SkillExecutor` 统一执行 `SearchBall`、`ApproachBall`、`CarryBallToPose`、`Shoot` 等技能。
 - 保留低层动作输出作为兼容路径，但不作为长期主路线。
 
 ### 7.2 Reset 协议还需要增强
