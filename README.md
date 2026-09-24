@@ -29,6 +29,8 @@
 | 仿真联调 | [Software × 模拟器联调问题分析](./sim_software_integration_analysis.md) | 调模拟器、调策略、用 AI 改代码的人 | 抱球=丢球核心 bug、物理保真度差距、AI agent 修复 prompt |
 | 阶段性技术更新 | [2026-09 阶段性技术大更新总览](./log/2026-09-07_主要技术大更新总览.md) | 需要了解当前系统边界和近期变化的人 | Software、Unity、PPO、OTA、标注评估和电子硬件 |
 | Software 架构变更 | [MLP V2 与 DM2325 架构变更记录](./software_mlp_dm2325_architecture_2026.md) | 维护 Software、训练框架、C 型板和 Control Panel 的人 | MLP 推理边界、DM2325 解耦、imu_web 决策、固件迁移边界 |
+| Software 真机总览 | [树莓派5 + IceLoong 软件架构总览](./software_rpi5_iceloong_architecture.md) | 新人、策略/视觉/电控交接、真机调试的人 | 视觉球检测、定位、运动控制、策略、通信、守门员/进攻逻辑与关键函数速查 |
+| 带注释源码 | [Annotated Source](./AnnotatedSource/README.md) | 逐行读代码的新人、交接维护者 | 真机核心路径 34 个文件的英文注释版（零代码改动，AST 校验），含阅读顺序、同步约定与残留中文说明 |
 | 运球器专题 | [运球器电机选择总结](./log/运球器电机选择_总结.md) | 做盘球/运球器的人 | 电机选型、转速、扭矩、堵转、无刷/有刷取舍 |
 | 运球器齿轮传动 | [运球器齿轮传动设计分析](./log/运球器齿轮传动设计分析.md) | 做运球器齿轮、轴系和加工的人 | 45 W电机、m=0.5、单层惰轮传动、中心距、线切割与高速风险 |
 | 团队协作 | [米哈游员工手册精简版](./rules/米哈游员工手册-精简版.md) | 队长、核心成员、新人 | Context not Control、十六字准则、人才密度 |
