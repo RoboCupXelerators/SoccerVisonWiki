@@ -20,9 +20,9 @@ from reportlab.platypus import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[2]
-SCREEN_DIR = ROOT / "tmp/pdfs/vscode_real_screens"
-OUT = ROOT / "output/pdf/VSCode_远程连接与Git管理新人演示.pdf"
+HERE = Path(__file__).resolve().parent
+SCREEN_DIR = HERE / "vscode_real_screens"
+OUT = HERE.parent / "VSCode_远程连接与Git管理新人演示.pdf"
 
 FONT = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
 FONT_BOLD = FONT
