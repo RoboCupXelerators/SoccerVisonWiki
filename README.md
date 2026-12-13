@@ -12,6 +12,8 @@ RoboCup 加速器战队 **Software** 仓库的 GitHub Pages 知识库，同时�
 | `docs/team/` | 团队知识库：机械/视觉/编程进阶、架构分析、赛季日志、规范、指南、AprilTag 工具与带注释源码 |
 | `docs/assets/` | 站点样式 |
 | `docs/search.md` | Pagefind 搜索页 |
+| `docs/software/symbols.md` | 函数/类/常量/文件名索引页（构建时自动生成 `symbols.json`） |
+| `hooks/symbol_index.py` | MkDocs post-build hook：扫描渲染后的 HTML 生成符号索引 |
 | `overrides/` | 覆盖 Material 的主题片段（搜索入口） |
 | `mkdocs.yml` | MkDocs Material 配置（导航、主题、扩展） |
 
@@ -22,10 +24,12 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements-docs.txt
 .venv/bin/mkdocs serve      # http://127.0.0.1:8000，搜索需先构建索引
 .venv/bin/mkdocs build      # 输出到 site/
-npx --yes pagefind@1.6.0 --site site --root-selector ".md-content__inner"
+npx --yes pagefind@1.6.0 --site site --root-selector ".md-content__inner" --include-characters "_./-"
 ```
 
-搜索使用 [Pagefind](https://pagefind.app/)：构建后生成 `site/pagefind/`，由 `docs/search.md` 加载。`mkdocs serve` 不会自动生成索引；本地要验证搜索时，先 `mkdocs build` 再运行上面的 Pagefind 命令，然后 `python3 -m http.server --directory site`。
+搜索使用 [Pagefind](https://pagefind.app/)：构建后生成 `site/pagefind/`，由 `docs/search.md` 加载。构建时会保留 `_`、`.`、`/` 等标识符字符，因此可以直接搜 `build_skill_assembly` 这类函数名。
+
+「函数索引」页（`docs/software/symbols.md`）由 `hooks/symbol_index.py` 在构建时扫描渲染后的正文行内代码生成 `symbols.json`，收录函数名、类名、常量、接口和文件路径，支持前缀/子串过滤并跳转到对应小节；只索引文档里出现过的名字，不扫描源码本身。`mkdocs serve` 不会自动生成索引；本地要验证搜索时，先 `mkdocs build` 再运行上面的 Pagefind 命令，然后 `python3 -m http.server --directory site`。
 
 ## 发布
 

@@ -6,6 +6,9 @@ repo_name: SoccerVisonWiki
 edit_uri: edit/main/docs/
 copyright: Copyright &copy; 2026 RoboCup Xelerators
 
+hooks:
+  - hooks/symbol_index.py
+
 theme:
   name: material
   language: zh
@@ -71,6 +74,7 @@ nav:
       - 快速开始: software/quickstart.md
       - 架构总览: software/architecture.md
       - 目录地图: software/directory-map.md
+      - 函数索引: software/symbols.md
       - 核心模块:
           - 视觉与定位: software/modules/perception.md
           - 运动控制: software/modules/control.md
