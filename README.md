@@ -14,6 +14,9 @@ RoboCup 加速器战队 **Software** 仓库的 GitHub Pages 知识库，同时�
 | `docs/search.md` | Pagefind 搜索页 |
 | `docs/software/symbols.md` | 函数/类/常量/文件名索引页（构建时自动生成 `symbols.json`） |
 | `hooks/symbol_index.py` | MkDocs post-build hook：扫描渲染后的 HTML 生成符号索引 |
+| `docs/api/api_data.json` | 从 Software 源码生成的函数/类元数据（签名、docstring、源码位置、文档提及） |
+| `tools/build_api_data.py` | 解析 Software 源码并更新 `api_data.json` 的脚本 |
+| `hooks/api_pages.py` | MkDocs pre-build hook：把 `api_data.json` 展开成每个函数/类一个页面 |
 | `overrides/` | 覆盖 Material 的主题片段（搜索入口） |
 | `mkdocs.yml` | MkDocs Material 配置（导航、主题、扩展） |
 
@@ -29,7 +32,15 @@ npx --yes pagefind@1.6.0 --site site --root-selector ".md-content__inner" --incl
 
 搜索使用 [Pagefind](https://pagefind.app/)：构建后生成 `site/pagefind/`，由 `docs/search.md` 加载。构建时会保留 `_`、`.`、`/` 等标识符字符，因此可以直接搜 `build_skill_assembly` 这类函数名。
 
-「函数索引」页（`docs/software/symbols.md`）由 `hooks/symbol_index.py` 在构建时扫描渲染后的正文行内代码生成 `symbols.json`，收录函数名、类名、常量、接口和文件路径，支持前缀/子串过滤并跳转到对应小节；只索引文档里出现过的名字，不扫描源码本身。`mkdocs serve` 不会自动生成索引；本地要验证搜索时，先 `mkdocs build` 再运行上面的 Pagefind 命令，然后 `python3 -m http.server --directory site`。
+「函数索引」页（`docs/software/symbols.md`）由 `hooks/symbol_index.py` 在构建时扫描渲染后的正文行内代码生成 `symbols.json`，收录函数名、类名、常量、接口和文件路径，支持前缀/子串过滤并跳转到对应小节；只索引文档里出现过的名字，不扫描源码本身。
+
+「API 参考」页（`docs/api/generated/`）由 `tools/build_api_data.py` 从本地 Software 检出提取函数/类元数据，`hooks/api_pages.py` 在构建时生成每个符号一个页面（签名、源码位置、docstring、文档中的使用位置）。更新源码后重新生成元数据：
+
+```bash
+python3 tools/build_api_data.py --software ../Software
+```
+
+`api_data.json` 需要提交；`docs/api/generated/` 是构建产物，不提交。`mkdocs serve` 不会自动生成索引；本地要验证搜索时，先 `mkdocs build` 再运行上面的 Pagefind 命令，然后 `python3 -m http.server --directory site`。
 
 ## 发布
 

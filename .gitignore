@@ -8,3 +8,6 @@ site/
 # 文件同步工具（iCloud/坚果云等）产生的冲突副本，例如 “日志 2.md”
 docs/team/**/* [0-9].*
 docs/team/* [0-9].*
+
+# API pages generated from docs/api/api_data.json during the build
+docs/api/generated/

@@ -10,6 +10,7 @@ RoboCup 加速器战队的软件文档站。主站围绕 **Software** 仓库：�
 | 理解 0.Base–5.Actuation 的分层与依赖规则 | [架构总览](software/architecture.md) |
 | 找某个目录、入口文件或模块职责 | [目录地图](software/directory-map.md) |
 | 按函数名、类名、常量或文件名查文档 | [函数索引](software/symbols.md) |
+| 查看单个函数/类的签名与说明 | [API 参考](api/generated/) |
 | 改策略、技能或 MLP 之前 | [策略与运行时](software/modules/strategy.md)、[技能层](software/modules/skills.md)、[MLP 高层策略](software/modules/mlp.md) |
 | 现场排查丢球、方向反、机器人不动 | [调试与排障](software/debugging.md) |
 | 提交前跑测试、模拟器验收 | [测试与验收](software/testing.md) |

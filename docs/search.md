@@ -2,7 +2,7 @@
 
 <p class="wiki-search-hint">支持中文、英文、文件名与函数名。索引在构建时生成，覆盖 Software 与团队知识库的全部页面。</p>
 
-想按函数名精确定位？用[函数索引](software/symbols.md)，例如 `FieldRobotPose`、`build_skill_assembly`、`positions.py`。
+想按函数名精确定位？用[函数索引](software/symbols.md)，例如 `FieldRobotPose`、`build_skill_assembly`、`positions.py`。想看单个函数的签名和说明，去 [API 参考](../api/generated/)。
 
 <link rel="stylesheet" href="../pagefind/pagefind-ui.css">
 

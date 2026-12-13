@@ -98,7 +98,15 @@ def _candidate(raw: str) -> str | None:
     # English words and version strings add noise without helping lookups.
     if token.startswith("-") or re.match(r"^[vV]?\d", token):
         return None
-    if not any(ch in token for ch in "_./") and not re.search(r"[a-z][A-Z]", token):
+    if token in {"True", "False", "None", "TODO", "TBD", "Args", "Returns", "Notes", "Examples"}:
+        return None
+    # Accept identifiers with separators, camelCase, PascalCase and ALL_CAPS.
+    if not (
+        any(ch in token for ch in "_./")
+        or re.search(r"[a-z][A-Z]", token)
+        or (token[0].isupper() and any(ch.islower() for ch in token))
+        or token.isupper()
+    ):
         return None
     return token
 
@@ -229,6 +237,14 @@ def _symbol_index(config: Any) -> None:
     if not out_dir.exists():
         out_dir.mkdir(parents=True, exist_ok=True)
 
+    api_primary: dict[str, str] = {}
+    api_data = Path(config["docs_dir"]) / "api" / "api_data.json"
+    if api_data.exists():
+        try:
+            api_primary = json.loads(api_data.read_text(encoding="utf-8")).get("primary", {})
+        except json.JSONDecodeError:
+            api_primary = {}
+
     use_directory_urls = bool(config.get("use_directory_urls", True))
     entries: dict[str, list[dict[str, str]]] = {}
     page_count = 0
@@ -237,7 +253,7 @@ def _symbol_index(config: Any) -> None:
         rel = html_file.relative_to(site_dir).as_posix()
         if rel in {"404.html", "search/index.html", "software/symbols/index.html"}:
             continue
-        if rel.startswith("pagefind/"):
+        if rel.startswith(("pagefind/", "api/generated/")):
             continue
         try:
             parser = ArticleParser()
@@ -271,6 +287,7 @@ def _symbol_index(config: Any) -> None:
             {
                 "name": name,
                 "kind": _kind(name),
+                "api": api_primary.get(name, ""),
                 "entries": sorted(
                     entries[name],
                     key=lambda item: (item["page"].casefold(), item["section"].casefold()),

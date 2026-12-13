@@ -85,11 +85,15 @@
     var shown = symbol.entries.slice(0, 8);
     var extra = symbol.entries.length - shown.length;
     var more = extra > 0 ? '<p class="symbol-more-hint">另有 ' + extra + " 处提及未列出</p>" : "";
+    var api = symbol.api
+      ? '<a class="symbol-api-link" href="' + esc(basePath + symbol.api) + '">说明页 →</a>'
+      : "";
     return (
       '<article class="symbol-row">' +
         '<div class="symbol-row__head">' +
           '<code class="symbol-name">' + mark(symbol.name, term) + "</code>" +
           '<span class="symbol-kind">' + esc(symbol.kind) + "</span>" +
+          api +
           '<span class="symbol-count">' + symbol.entries.length + " 处</span>" +
         "</div>" +
         '<ul class="symbol-links">' + shown.map(renderEntry).join("") + "</ul>" +
