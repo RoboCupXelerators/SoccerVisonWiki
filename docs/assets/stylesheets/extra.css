@@ -1,0 +1,120 @@
+/* 只做可读性微调，视觉交给 MkDocs Material 默认主题。 */
+
+:root {
+  --md-text-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --md-code-font: "SFMono-Regular", "JetBrains Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+}
+
+.md-typeset {
+  font-size: 0.76rem;
+  line-height: 1.75;
+}
+
+.md-typeset h1 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.md-typeset h2 {
+  font-weight: 700;
+  margin-top: 2rem;
+}
+
+.md-typeset h3 {
+  font-weight: 600;
+}
+
+.md-typeset table:not([class]) {
+  font-size: 0.72rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.md-typeset table:not([class]) th {
+  background-color: var(--md-default-fg-color--lightest);
+  font-weight: 600;
+}
+
+.md-typeset pre > code {
+  font-size: 0.72rem;
+  line-height: 1.6;
+}
+
+.md-typeset img,
+.md-typeset svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.md-typeset img {
+  display: block;
+  margin: 1rem auto;
+  max-height: 32rem;
+}
+
+.md-typeset .admonition,
+.md-typeset details {
+  font-size: 0.74rem;
+}
+
+@media screen and (min-width: 76.25em) {
+  .md-grid {
+    max-width: 68rem;
+  }
+
+  .md-content__inner {
+    max-width: 54rem;
+  }
+}
+
+/* 顶栏只保留项目名和搜索，行为对齐常见文档站 */
+.md-header__button.md-logo {
+  display: none;
+}
+
+/* 窄屏下表格独立横向滚动，避免撑宽正文 */
+@media screen and (max-width: 44.9375em) {
+  .md-typeset table:not([class]) {
+    display: block;
+    overflow-x: auto;
+    width: 100%;
+  }
+}
+
+/* Pagefind 搜索页 */
+:root {
+  --pagefind-ui-primary: #1e88e5;
+  --pagefind-ui-text: var(--md-default-fg-color);
+  --pagefind-ui-background: var(--md-default-bg-color);
+  --pagefind-ui-border: var(--md-default-fg-color--lightest);
+  --pagefind-ui-font: var(--md-text-font);
+}
+
+.md-typeset .wiki-search-hint {
+  color: var(--md-default-fg-color--light);
+  font-size: 0.74rem;
+}
+
+.md-typeset .wiki-search {
+  max-width: 44rem;
+  margin: 1rem 0 2rem;
+}
+
+.md-typeset .wiki-search .pagefind-ui__search-input {
+  font-size: 0.8rem;
+}
+
+.md-typeset .wiki-search .pagefind-ui__result-title {
+  font-size: 0.8rem;
+}
+
+.md-typeset .wiki-search .pagefind-ui__result-excerpt {
+  font-size: 0.7rem;
+  line-height: 1.65;
+}
+
+/* 隐藏 Material 自带的搜索开关，只用 search.md + Pagefind */
+.md-header__button[for="__search"] {
+  display: none;
+}

@@ -1,0 +1,116 @@
+site_name: Xelerators Software Wiki
+site_description: 加速器战队 RoboCup 足球机器人 Software 仓库的架构、模块、调试与运维知识库
+site_url: https://robocupxelerators.github.io/SoccerVisonWiki/
+repo_url: https://github.com/RoboCupXelerators/SoccerVisonWiki
+repo_name: SoccerVisonWiki
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2026 RoboCup Xelerators
+
+theme:
+  name: material
+  language: zh
+  font: false
+  custom_dir: overrides
+  palette:
+    scheme: default
+    primary: blue
+    accent: blue
+  features:
+    - navigation.indexes
+    - navigation.top
+    - navigation.tracking
+    - navigation.footer
+    - toc.follow
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+  icon:
+    repo: fontawesome/brands/github
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: false
+      toc_depth: 2
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+extra_css:
+  - assets/stylesheets/extra.css
+
+validation:
+  links:
+    absolute_links: ignore
+    unrecognized_links: ignore
+  nav:
+    omitted_files: info
+    not_found: warn
+    absolute_links: ignore
+
+nav:
+  - 首页: index.md
+  - 搜索: search.md
+  - Software:
+      - 总览: software/index.md
+      - 快速开始: software/quickstart.md
+      - 架构总览: software/architecture.md
+      - 目录地图: software/directory-map.md
+      - 核心模块:
+          - 视觉与定位: software/modules/perception.md
+          - 运动控制: software/modules/control.md
+          - 技能层: software/modules/skills.md
+          - 策略与运行时: software/modules/strategy.md
+          - MLP 高层策略: software/modules/mlp.md
+          - 上下位机通信: software/modules/communication.md
+          - 控制面板: software/modules/panels.md
+      - 调试与排障: software/debugging.md
+      - 测试与验收: software/testing.md
+      - 运维与发布: software/operations.md
+      - 版本记录: software/changelog.md
+  - 团队知识库:
+      - 总览: team/index.md
+      - 进阶专题:
+          - 机械进阶: team/MachineAdvanced.md
+          - 视觉进阶: team/VisionAdvanced.md
+          - 编程进阶: team/ProgramingAdvanced.md
+          - 策略代码风格: team/StrategyCodeStyle.md
+      - 架构分析:
+          - 真机软件架构总览: team/software_rpi5_iceloong_architecture.md
+          - 五层架构分析: team/software_architecture_analysis.md
+          - MLP / DM2325 变更: team/software_mlp_dm2325_architecture_2026.md
+          - 智能配置设计: team/software_smart_config_design.md
+          - 自动配置设计: team/software_auto_config_design.md
+          - 项目健康度: team/project_health_analysis.md
+          - 仿真联调分析: team/sim_software_integration_analysis.md
+      - 赛季日志:
+          - 日志索引: team/log/README.md
+          - 2025-2026 六期技术总览: team/log/2025-2026六期日志技术总览.md
+          - 2026-09 技术大更新: team/log/2026-09-07_主要技术大更新总览.md
+          - 2026 年 9-10 月工作日志: team/log/2026-10-19_Software与模拟器工作日志.md
+          - 连续导航调优: team/log/navigation-continuous-20261119.md
+          - 运球器电机选型: team/log/运球器电机选择_总结.md
+          - 运球器齿轮传动: team/log/运球器齿轮传动设计分析.md
+      - 规范与指南:
+          - 团队生存与避坑指南: team/rules/团队生存与避坑指南.md
+          - 米哈游员工手册（精简版）: team/rules/米哈游员工手册-精简版.md
+          - 新人操作指南: team/guides/README.md
+          - 参考资料: team/references/README.md
+      - 工具箱:
+          - AprilTag 靶标生成: team/tools/apriltag-target/README.md
+          - 带注释源码: team/AnnotatedSource/README.md

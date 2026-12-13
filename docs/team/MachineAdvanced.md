@@ -1,6 +1,6 @@
 # ⚙️ 机器人足球-机械/结构进阶文档
 
-[![LICENSE](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
+[![LICENSE](https://img.shields.io/badge/license-MIT-green)](https://github.com/RoboCupXelerators/SoccerVisonWiki/blob/main/LICENSE)
 
 > 本文整理机械结构、执行机构、电气布局和现场维护相关经验。重点不是“画一个能装上的模型”，而是让机器人在比赛里稳定工作、快速维修，并且不拖累视觉、雷达和策略。
 

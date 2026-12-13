@@ -73,8 +73,8 @@ Unity Editor 因本机缺少有效许可证不能启动，实际运行的是 202
 机器人性能参数。结束后已经确认该验收实例退出。
 
 结果、原始轨迹、校验值与版本限制见
-[Unity 验收记录](../../../reports/navigation-unity-20261119/README.md)，
-[JPEG 实际轨迹](../../../reports/navigation-unity-20261119/navigate2-unity-trajectories.jpeg)。
+`reports/navigation-unity-20261119/` 验收记录，
+`navigate2-unity-trajectories.jpeg`。
 
 ## 路径、平顺性与速度补充优化
 
@@ -89,8 +89,8 @@ Unity Editor 因本机缺少有效许可证不能启动，实际运行的是 202
 最终792个实际Unity反馈包和7840个弦采样复核点未发现新增入侵；全部
 最终速度归零，专用实例已退出。回归新增短路径/平顺性和按方向限速检查，
 共155项通过。详见
-[最终优化对比记录](../../../reports/navigation-unity-opt-20261119/README.md)及
-[JPEG前后对比](../../../reports/navigation-unity-opt-20261119/navigate2-unity-comparison.jpeg)。
+`reports/navigation-unity-opt-20261119/` 对比记录及
+`navigate2-unity-comparison.jpeg`。
 
 ## 复现测试
 
