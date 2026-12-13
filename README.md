@@ -34,7 +34,7 @@ npx --yes pagefind@1.6.0 --site site --root-selector ".md-content__inner" --incl
 
 「函数索引」页（`docs/software/symbols.md`）由 `hooks/symbol_index.py` 在构建时扫描渲染后的正文行内代码生成 `symbols.json`，收录函数名、类名、常量、接口和文件路径，支持前缀/子串过滤并跳转到对应小节；只索引文档里出现过的名字，不扫描源码本身。
 
-「API 参考」页（`docs/api/generated/`）由 `tools/build_api_data.py` 从本地 Software 检出提取函数/类元数据，`hooks/api_pages.py` 在构建时生成每个符号一个页面（签名、源码位置、docstring、文档中的使用位置）。更新源码后重新生成元数据：
+「API 参考」页（`docs/api/generated/`）由 `tools/build_api_data.py` 从本地 Software 检出提取函数/类元数据，`hooks/api_pages.py` 在构建时生成每个符号一个页面：签名、参数、返回、异常、行为注意事项和调用骨架放在正文，文档引用默认折叠在页尾。更新源码后重新生成元数据：
 
 ```bash
 python3 tools/build_api_data.py --software ../Software

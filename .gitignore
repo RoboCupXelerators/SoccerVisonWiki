@@ -11,3 +11,7 @@ docs/team/* [0-9].*
 
 # API pages generated from docs/api/api_data.json during the build
 docs/api/generated/
+
+# 文件同步工具的冲突副本（如 iCloud 的 “文件 2.json”）
+* 2.*
+* 2

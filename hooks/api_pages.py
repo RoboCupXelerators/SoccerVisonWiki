@@ -31,28 +31,22 @@ def _display(item: dict[str, Any]) -> str:
     return item["qualname"] if item["kind"] == "class" else item["qualname"] + "()"
 
 
-SECTION_RE = re.compile(
-    r"^(Args|Arguments|Parameters|Returns|Return|Raises|Notes|Yields|Attributes|Examples?):\s*$"
-)
+def _doc_text(value: str) -> str:
+    value = textwrap.dedent(value or "").strip()
+    value = value.replace("``", "`")
+    value = re.sub(r"\[([^\]]+)\]\(([^)]+\.md(?:#[^)]*)?)\)", r"\1", value)
+    return value
 
 
-def _doc(item: dict[str, Any]) -> str:
-    doc = textwrap.dedent(item.get("doc") or "").strip()
-    doc = doc.replace("``", "`")
-    # Docstrings often link to sibling docs (debugging.md, modules/mlp.md).
-    # Those paths are meaningless from /api/generated/..., so keep the label
-    # and drop the relative link target.
-    doc = re.sub(r"\[([^\]]+)\]\(([^)]+\.md(?:#[^)]*)?)\)", r"\1", doc)
-
-    # Flatten reST-ish indentation, bold common section labels, and keep
-    # parameter/return directives readable.
+def _md_text(value: str) -> str:
+    """Keep docstring/doc text readable but avoid broken generated markup."""
     lines: list[str] = []
-    for raw in doc.splitlines():
+    for raw in _doc_text(value).splitlines():
         line = raw.strip()
         if not line:
             lines.append("")
             continue
-        if SECTION_RE.match(line):
+        if re.match(r"^(Args|Arguments|Parameters|Returns|Return|Raises|Notes|Yields|Attributes|Examples?):\s*$", line):
             lines.append(f"**{line}**")
             continue
         if line.startswith((":param", ":return", ":rtype", ":raises")):
@@ -67,7 +61,210 @@ def _where(mention: dict[str, Any]) -> str:
     page = mention.get("page") or "文档"
     section = mention.get("section") or ""
     label = f"{page} › {section}" if section else page
+    label = label.replace("[", r"\[").replace("]", r"\]")
     return f"[{label}]({url})"
+
+
+def _plain_snippet(value: str) -> str:
+    value = re.sub(r"\s+", " ", value or "").strip()
+    value = re.sub(r"!?\[([^\]]+)\]\([^)]+\)", r"\1", value)
+    value = re.sub(r"`([^`]*)`", r"\1", value)
+    value = value.replace("`", "").replace("**", "")
+    value = re.sub(r"\s*\|\s*", " · ", value).strip(" ·")
+    value = re.sub(r"^\s*(?:[-+>#]\s+)", "", value)
+    if len(value) >= 200 and not value.endswith(("。", "；", ";", ".", "…")):
+        value += "…"
+    return value
+
+
+def _code_literal(value: str) -> str:
+    return f"`{value}`" if value else "—"
+
+
+def _param_line(param: dict[str, Any], descriptions: dict[str, str]) -> str:
+    name = param["name"]
+    base = name.lstrip("*")
+    kind = param.get("kind") or ""
+    annotation = param.get("annotation") or ""
+    default = param.get("default") or ""
+    pieces = [kind] if kind else []
+    if annotation:
+        pieces.append(f"`{annotation}`")
+    if default:
+        pieces.append(f"默认 `{default}`")
+    head = f"**`{name}`**" + (f"（{'，'.join(pieces)}）" if pieces else "")
+    desc = (descriptions.get(base) or descriptions.get(name) or "").strip()
+    desc = re.sub(r"\[([^\]]+)\]\(([^)]+\.md(?:#[^)]*)?)\)", r"\1", desc)
+    return f"- {head}：{desc or '—'}"
+
+
+def _params_block(item: dict[str, Any]) -> list[str]:
+    is_class = item["kind"] == "class"
+    params = item.get("init_args") if is_class else item.get("args")
+    params = params or []
+    descriptions = item.get("params_doc") or {}
+    title = "构造参数" if is_class else "参数"
+    lines = [f"## {title}", ""]
+    if not params:
+        lines.append("无显式构造参数（使用无参构造）。" if is_class else "无参数。")
+        return lines + [""]
+    for param in params:
+        lines.append(_param_line(param, descriptions))
+    return lines + [""]
+
+
+def _returns_block(item: dict[str, Any]) -> list[str]:
+    if item["kind"] == "class":
+        return [
+            "## 返回",
+            "",
+            f"构造并返回 `{item['qualname']}` 实例。",
+            "",
+        ]
+    annotation = item.get("returns_annotation") or ""
+    desc = _md_text(item.get("returns_doc") or "")
+    lines = ["## 返回", ""]
+    if annotation:
+        lines.append(f"返回类型：`{annotation}`。")
+    else:
+        lines.append("源码未标注返回类型。")
+    if desc:
+        lines += ["", desc]
+    return lines + [""]
+
+
+def _raises_block(item: dict[str, Any]) -> list[str]:
+    raises = item.get("raises") or []
+    if not raises:
+        return []
+    lines = ["## 异常", ""]
+    for entry in raises:
+        kind = entry.get("type") or "异常"
+        desc = (entry.get("desc") or "").strip()
+        lines.append(f"- `{kind}`：{desc or '—'}")
+    return lines + [""]
+
+
+def _notes_block(item: dict[str, Any]) -> list[str]:
+    notes = _md_text(item.get("notes") or "")
+    if not notes:
+        return []
+    return ["## 行为与注意事项", "", notes, ""]
+
+
+def _required_names(params: list[dict[str, Any]]) -> list[str]:
+    return [
+        param["name"]
+        for param in params or []
+        if not param.get("default") and not param["name"].startswith("*")
+    ]
+
+
+def _call_example(item: dict[str, Any], module_items: list[dict[str, Any]]) -> list[str]:
+    module = item.get("module") or ""
+    importable = bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", module))
+    class_name = item.get("parent") if item["kind"] == "method" else item["qualname"]
+    parent_item = None
+    if item["kind"] == "method":
+        parent_item = next(
+            (other for other in module_items if other["qualname"] == item.get("parent")),
+            None,
+        )
+    init_args = (parent_item or {}).get("init_args") or item.get("init_args") or []
+    init_required = _required_names(init_args)
+    own_args = item.get("args") or []
+    required = _required_names(own_args)
+    required_s = ", ".join(required)
+    if item["kind"] == "class":
+        required = init_required
+        required_s = ", ".join(required)
+    elif item.get("is_property"):
+        required = init_required
+        required_s = ", ".join(required)
+    elif item.get("is_static") or item.get("is_classmethod"):
+        required = _required_names(own_args)
+        required_s = ", ".join(required)
+    else:
+        required = _required_names(own_args)
+        required_s = ", ".join(required)
+
+    lines: list[str] = []
+    await_prefix = "await " if item.get("is_async") else ""
+    if item.get("visibility") == "私有":
+        lines.append("# 私有符号，通常由模块内部调用")
+    if item.get("is_async"):
+        lines.append("# 异步函数，需要在 async 上下文中 await")
+
+    if importable:
+        if item["kind"] == "class":
+            lines.append(f"from {module} import {class_name}")
+        elif item["kind"] == "method":
+            lines.append(f"from {module} import {class_name}")
+        else:
+            lines.append(f"from {module} import {item['name']}")
+        lines.append("")
+
+    if item["kind"] == "class":
+        call = f"obj = {class_name}({required_s})"
+        if required:
+            lines.append(f"# 构造参数：{', '.join(required)}")
+        lines.append(call)
+    elif item.get("is_property"):
+        if required:
+            lines.append(f"# 构造参数：{', '.join(required)}")
+        lines.append(f"obj = {class_name}({required_s})")
+        lines.append(f"value = obj.{item['name']}")
+    elif item.get("is_static") or item.get("is_classmethod"):
+        if required:
+            lines.append(f"# 需要参数：{', '.join(required)}")
+        lines.append(f"result = {await_prefix}{class_name}.{item['name']}({required_s})")
+    elif item["kind"] == "method":
+        if init_required:
+            lines.append(f"# 构造参数：{', '.join(init_required)}")
+        lines.append(f"obj = {class_name}({', '.join(init_required)})")
+        if item["name"] == "__init__":
+            lines.append("# 直接构造该类即可")
+        else:
+            if required:
+                lines.append(f"# 需要参数：{', '.join(required)}")
+            lines.append(f"result = {await_prefix}obj.{item['name']}({required_s})")
+    else:
+        if required:
+            lines.append(f"# 需要参数：{', '.join(required)}")
+        lines.append(f"result = {await_prefix}{item['name']}({required_s})")
+
+    if not importable:
+        lines.insert(
+            0,
+            f"# 该符号位于脚本 {item['path']}，按脚本方式运行/导入；下面是调用骨架",
+        )
+    return [
+        "## 调用方式",
+        "",
+        "```python",
+        *lines,
+        "```",
+        "",
+        "> 参数名是签名里的占位符；`result` 为示意变量，按实际返回值使用。",
+        "",
+    ]
+
+
+def _usage_block(mentions: list[dict[str, Any]]) -> list[str]:
+    if not mentions:
+        return []
+    lines = [f'??? note "文档里的使用位置（{len(mentions)} 处）"']
+    lines.append("    > 摘录自文档原文，行号和接口可能写于旧版本；以本页顶部列出的源码位置为准。")
+    lines.append("")
+    for mention in mentions[:15]:
+        snippet = _plain_snippet(mention.get("snippet") or "")
+        line = f"- {_where(mention)}"
+        if snippet:
+            line += f" — {snippet}"
+        lines.append("    " + line)
+    if len(mentions) > 15:
+        lines.append(f"    - 其余 {len(mentions) - 15} 处见函数索引。")
+    return lines + [""]
 
 
 def _page(item: dict[str, Any], module_items: list[dict[str, Any]], data: dict[str, Any]) -> str:
@@ -75,7 +272,20 @@ def _page(item: dict[str, Any], module_items: list[dict[str, Any]], data: dict[s
     commit = source.get("commit") or "unknown"
     dirty = "（工作树含未提交改动）" if source.get("dirty") else ""
     kind = item["kind_label"]
+    if item["kind"] == "method" and item.get("method_flavor"):
+        kind += f"（{item['method_flavor']}）"
     display = _display(item)
+
+    lines = [f"# {display}", ""]
+    lines.append(f"- **类型**：{kind}")
+    lines.append(f"- **可见性**：{item.get('visibility') or '公开'}")
+    lines.append(f"- **模块**：`{item['module']}`")
+    lines.append(f"- **源码**：`{item['path']}:{item['line']}`")
+    lines.append(f"- **快照**：`{commit}`{dirty}")
+    if item.get("decorators"):
+        lines.append("- **装饰器**：" + "、".join(f"`@{dec}`" for dec in item["decorators"]))
+    if item.get("is_async"):
+        lines.append("- **异步**：是")
 
     parent_item = None
     if item["kind"] == "method":
@@ -83,17 +293,10 @@ def _page(item: dict[str, Any], module_items: list[dict[str, Any]], data: dict[s
             (other for other in module_items if other["qualname"] == item.get("parent")),
             None,
         )
-
-    lines = [
-        f"# {display}",
-        "",
-        f"- **类型**：{kind}",
-        f"- **模块**：`{item['module']}`",
-        f"- **源码**：`{item['path']}:{item['line']}`",
-        f"- **快照**：`{commit}`{dirty}",
-    ]
     if parent_item:
-        lines.append(f"- **所属类**：[`{parent_item['qualname']}`]({ROOT}{parent_item['api_url']})")
+        lines.append(
+            f"- **所属类**：[`{parent_item['qualname']}`]({ROOT}{parent_item['api_url']})"
+        )
 
     lines += [
         "",
@@ -103,63 +306,59 @@ def _page(item: dict[str, Any], module_items: list[dict[str, Any]], data: dict[s
         item["signature"],
         "```",
         "",
+    ]
+    if item["kind"] == "method" and not item.get("is_static"):
+        omitted = "`cls`" if item.get("is_classmethod") else "`self`"
+        lines += [f"> 方法签名省略了 {omitted}。", ""]
+    lines += [
         "## 说明",
         "",
     ]
 
-    doc = _doc(item)
-    if doc:
-        lines += [doc, ""]
+    summary = _md_text(item.get("summary") or "")
+    if summary:
+        lines += [summary, ""]
+    elif item.get("doc"):
+        lines += [
+            "!!! note \"docstring 没有独立摘要\"",
+            "    下面按参数、返回和注意事项展开源码说明。",
+            "",
+        ]
     else:
         lines += [
             '!!! note "源码暂无 docstring"',
-            "    下面汇总文档里对这个符号的说明与使用位置。",
+            "    本页根据签名、源码位置和文档中的使用上下文生成。",
             "",
         ]
 
-    mentions = item.get("mentions") or []
-    lines += [
-        "## 文档里的使用位置",
-        "",
-        "> 摘录自文档原文，行号和接口可能写于旧版本；以本页顶部列出的源码位置为准。",
-        "",
-    ]
-    if mentions:
-        for mention in mentions[:15]:
-            snippet = re.sub(r"\s+", " ", mention.get("snippet") or "").strip()
-            # Snippets come from Markdown prose and may contain relative
-            # links that would resolve under /api/generated/. Keep the label.
-            snippet = re.sub(r"!?\[([^\]]+)\]\([^)]+\)", r"\1", snippet)
-            snippet = re.sub(r"`([^`]*)`", r"\1", snippet)
-            snippet = snippet.replace("`", "").replace("**", "")
-            snippet = re.sub(r"\s*\|\s*", " · ", snippet).strip(" ·")
-            snippet = re.sub(r"^\s*(?:[-+>#]\s+)", "", snippet)
-            if len(snippet) >= 200 and not snippet.endswith(("。", "；", ";", ".", "…")):
-                snippet += "…"
-            line = f"- {_where(mention)}"
-            if snippet:
-                line += f" — {snippet}"
-            lines.append(line)
-        if len(mentions) > 15:
-            lines.append(f"- 其余 {len(mentions) - 15} 处见函数索引。")
-    else:
-        lines.append("文档中暂未找到明确提及。")
+    lines += _params_block(item)
+    lines += _returns_block(item)
+    lines += _raises_block(item)
+    lines += _notes_block(item)
+    if item["kind"] == "class":
+        attributes = _md_text(item.get("attributes") or "")
+        if attributes:
+            lines += ["## 属性", "", attributes, ""]
+    lines += _call_example(item, module_items)
 
-    class_methods = [
-        other
-        for other in module_items
-        if item["kind"] == "class" and other.get("parent") == item["qualname"]
-    ]
+    if item["kind"] == "class":
+        class_methods = [
+            other
+            for other in module_items
+            if other.get("parent") == item["qualname"]
+        ]
+        if class_methods:
+            lines += ["## 该类的方法", ""]
+            for other in class_methods:
+                lines.append(f"- [{_display(other)}]({ROOT}{other['api_url']})")
+            lines.append("")
+
+    lines += _usage_block(item.get("mentions") or [])
+
     peer_items = [other for other in module_items if other is not item][:8]
     same_name = item.get("same_name") or []
-
-    if class_methods:
-        lines += ["", "## 该类的方法", ""]
-        for other in class_methods:
-            lines.append(f"- [{_display(other)}]({ROOT}{other['api_url']})")
-
     if peer_items or same_name:
-        lines += ["", "## 相关符号", ""]
+        lines += ["## 相关符号", ""]
         if peer_items:
             lines += ["同模块：", ""]
             for other in peer_items:
@@ -169,11 +368,10 @@ def _page(item: dict[str, Any], module_items: list[dict[str, Any]], data: dict[s
             for other in same_name:
                 lines.append(f"- [{other['qualname']}]({ROOT}{other['api_url']})")
 
-    query = quote(item["name"])
     lines += [
         "",
         "---",
-        f"[← API 索引](../../) · [函数索引]({ROOT}software/symbols/?q={query})",
+        f"[← API 索引](../../) · [函数索引]({ROOT}software/symbols/?q={quote(item['name'])})",
         "",
     ]
     return "\n".join(lines)
@@ -192,8 +390,8 @@ def _index(data: dict[str, Any], by_module: dict[str, list[dict[str, Any]]]) -> 
         f"其中 {counts['with_doc']} 个有 docstring。",
         "",
         "收录范围是文档中出现过、且能在 Software 源码中定位到的函数/类/方法。"
-        "每个符号一个页面，包含签名、源码位置、docstring 和文档里的使用位置；"
-        "没有 docstring 的符号会明确标注，并列出文档中的上下文。",
+        "每页先讲函数本身——签名、参数、返回、异常、行为注意事项和调用骨架——"
+        "文档引用放在页尾的折叠区里。",
         "",
         "!!! tip \"按名字找函数\"",
         "    用[函数索引](../../software/symbols/)支持前缀/子串过滤；也可以直接使用站点搜索。",
@@ -249,7 +447,6 @@ def _generate(config: Any) -> None:
     _write_if_changed(index_path, _index(data, by_module))
     expected.add(index_path)
 
-    # Drop pages for symbols that no longer exist in api_data.json.
     for stale in out_dir.rglob("*.md"):
         if stale not in expected:
             stale.unlink()
