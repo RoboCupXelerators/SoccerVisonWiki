@@ -36,7 +36,7 @@ jobs:
         run: mkdocs build --clean --verbose
 
       - name: Build search index
-        run: npx --yes pagefind@1.6.0 --site site --root-selector ".md-content__inner"
+        run: npx --yes pagefind@1.6.0 --site site --root-selector ".md-content__inner" --include-characters "_./-"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

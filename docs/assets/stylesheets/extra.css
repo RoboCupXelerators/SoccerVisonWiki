@@ -118,3 +118,150 @@
 .md-header__button[for="__search"] {
   display: none;
 }
+
+/* 函数索引页 */
+.md-typeset .symbol-lead {
+  max-width: 48rem;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .symbol-search {
+  max-width: 48rem;
+  margin: 1.1rem 0 2rem;
+}
+
+.md-typeset .symbol-search__label {
+  display: block;
+  margin-bottom: 0.3rem;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.md-typeset #symbol-query {
+  width: 100%;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--md-default-fg-color--lighter);
+  border-radius: 4px;
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  font-family: var(--md-code-font);
+  font-size: 0.78rem;
+  outline: none;
+}
+
+.md-typeset #symbol-query:focus {
+  border-color: var(--md-accent-fg-color);
+  box-shadow: 0 0 0 2px rgba(30, 136, 229, 0.15);
+}
+
+.md-typeset .symbol-meta {
+  margin: 0.55rem 0 0.2rem;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.68rem;
+}
+
+.md-typeset .symbol-row {
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.md-typeset .symbol-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.md-typeset .symbol-name {
+  padding: 0.06rem 0.35rem;
+  border-radius: 3px;
+  background: var(--md-code-bg-color);
+  color: var(--md-default-fg-color);
+  font-family: var(--md-code-font);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.md-typeset .symbol-kind {
+  padding: 0 0.3rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 3px;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.58rem;
+}
+
+.md-typeset .symbol-count {
+  margin-left: auto;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.6rem;
+}
+
+.md-typeset .symbol-links {
+  margin: 0.35rem 0 0;
+  padding-left: 1rem;
+  font-size: 0.7rem;
+}
+
+.md-typeset .symbol-links li {
+  margin: 0.28rem 0;
+}
+
+.md-typeset .symbol-section {
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .symbol-snippet {
+  margin: 0.12rem 0 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.65rem;
+  line-height: 1.55;
+}
+
+.md-typeset .symbol-more-hint {
+  margin: 0.3rem 0 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.62rem;
+}
+
+.md-typeset .symbol-empty {
+  color: var(--md-default-fg-color--light);
+  font-size: 0.72rem;
+}
+
+.md-typeset .symbol-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.6rem;
+}
+
+.md-typeset .symbol-chips button,
+.md-typeset .symbol-load-more {
+  padding: 0.25rem 0.45rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 3px;
+  background: var(--md-default-bg-color);
+  color: var(--md-typeset-a-color);
+  font-family: var(--md-code-font);
+  font-size: 0.62rem;
+  cursor: pointer;
+}
+
+.md-typeset .symbol-chips button:hover,
+.md-typeset .symbol-load-more:hover {
+  border-color: var(--md-accent-fg-color);
+}
+
+.md-typeset .symbol-load-more {
+  margin-top: 0.8rem;
+}
+
+.md-typeset .symbol-row mark {
+  padding: 0 0.05em;
+  border-radius: 2px;
+  background: rgba(255, 193, 7, 0.35);
+  color: inherit;
+}

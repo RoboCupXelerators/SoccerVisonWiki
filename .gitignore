@@ -4,3 +4,7 @@ __pycache__/
 site/
 .cache/
 .venv/
+
+# 文件同步工具（iCloud/坚果云等）产生的冲突副本，例如 “日志 2.md”
+docs/team/**/* [0-9].*
+docs/team/* [0-9].*
