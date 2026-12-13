@@ -3,7 +3,7 @@
 > 本文以**树莓派 5（RPi5）+ IceLoong 运动控制器**的真实机器人路径为例，梳理 `Software/src` 的核心模块：
 > vision / ball detection、localisation、motion control、strategy、communication、goalkeeper / attacker logic。
 >
-> 阅读前提：你已经读过 [README](./README.md) 和 [策略/编程进阶](./ProgramingAdvanced.md)，知道 LunaPre 是什么。
+> 阅读前提：你已经读过 [团队知识库总览](./index.md) 和 [策略/编程进阶](./ProgramingAdvanced.md)，知道 LunaPre 是什么。
 >
 > ⚠️ 范围约定：**不涉及模拟器（XeleratorSim / XV / SIM 后端）和 MLP 策略分支**。文中行号基于撰写时的 main 分支，可能有漂移，以函数名为准。
 > 🔒 隐私约定：本文不包含 Wi-Fi 密码、内网地址、私有服务器配置和账号信息，敏感配置一律用 `<占位符>` 表示，实际值请查队内配置文件，不要写进公开文档。

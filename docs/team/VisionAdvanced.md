@@ -1,6 +1,6 @@
 # 👁️⚽ 机器人足球-视觉/感知进阶文档
 
-[![LICENSE](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
+[![LICENSE](https://img.shields.io/badge/license-MIT-green)](https://github.com/RoboCupXelerators/SoccerVisonWiki/blob/main/LICENSE)
 
 > 视觉不是单纯“摄像头看球”。在机器人足球里，视觉需要和机械结构、曝光、算力平台、数据集、进程架构、雷达定位和策略接口一起设计。
 

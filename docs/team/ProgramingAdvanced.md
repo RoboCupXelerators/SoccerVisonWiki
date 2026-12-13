@@ -1,9 +1,9 @@
 # 🧠⚽ 机器人足球-策略/编程进阶文档
 
 <!-- 在这里可以添加一些徽章，例如构建状态、许可证等 -->
-[![LICENSE](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
+[![LICENSE](https://img.shields.io/badge/license-MIT-green)](https://github.com/RoboCupXelerators/SoccerVisonWiki/blob/main/LICENSE)
 
-<img src="./.images/AIS.jpg" alt="Logo">
+<img src="../media/AIS.jpg" alt="Logo">
 
 > 集成坐标系统入门指南
 
@@ -128,8 +128,6 @@ LiDAR、视觉、IMU 都可能在比赛中短时失效。写策略时要考虑�
 ### 🗺️ 方向与坐标系统
 
 方向与坐标系统分为两类：**绝对（场地坐标系）** 和 **相对（机体坐标系）**。
-
-<image src="../RoboCupJuniorModels/.readme/images/field.png" width=30%/>
 
 | 名称   |   场地坐标系   |   机体坐标系   |
 | :----: | :----: | :----: |
