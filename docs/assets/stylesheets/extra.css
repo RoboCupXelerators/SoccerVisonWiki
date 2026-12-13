@@ -265,3 +265,21 @@
   background: rgba(255, 193, 7, 0.35);
   color: inherit;
 }
+
+.md-typeset .symbol-api-link {
+  color: var(--md-typeset-a-color);
+  font-size: 0.62rem;
+  text-decoration: none;
+  border-bottom: 1px dashed var(--md-typeset-a-color);
+}
+
+.md-typeset .symbol-api-link:hover {
+  color: var(--md-accent-fg-color);
+  border-bottom-color: var(--md-accent-fg-color);
+}
+
+@media screen and (max-width: 44.9375em) {
+  .md-typeset h1 {
+    font-size: 1.6rem;
+  }
+}
