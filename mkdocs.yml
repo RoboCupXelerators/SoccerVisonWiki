@@ -78,6 +78,7 @@ nav:
       - 策略追踪与函数时间线: software/strategy-trace.md
       - 托管运行时: software/managed-runtime.md
       - 速度曲线与速度参数: software/speed-profile.md
+      - 参数曲线路径点 FollowExpression（分支）: software/follow-expression.md
       - 函数索引: software/symbols.md
       - API 参考: api/generated/index.md
       - 核心模块:

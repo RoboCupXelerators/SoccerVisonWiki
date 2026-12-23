@@ -1,10 +1,10 @@
 # Software 总览
 
-> 本页是 **2026-12-21 本地 `Software` main（`2c50e45`）** 的公开摘要；上一版页面主要反映 12 月初的 Pi 5 分支。当前主线已经推进到**函数级策略追踪、常驻托管服务、速度曲线/诊断、连续 MLP 5.3**。涉及具体常量、协议或行为时，以仓库源码和实测记录为准。
+> 本页以 **2026-12-21 本地 `Software` main（`2c50e45`）** 为公开摘要基线，并补充 **2026-12-22 philia 的 `feat/navigation-follow-expression` 分支（`c9f749a`；本地等价 cherry-pick `1aaa8d9`）**。当前主线已经推进到**函数级策略追踪、常驻托管服务、速度曲线/诊断、连续 MLP 5.3**；曲线路径点是尚未合入的 philia 分支功能，下面会单独标明。涉及具体常量、协议或行为时，以仓库源码和实测记录为准。
 
 `Software` 是 Xelerators 的**现场运行时 + 策略主仓库**：从串口/相机取数、定位、冻结世界状态、决策、技能执行到面板复盘都在这里闭环。
 
-## 先看这四项新能力
+## 先看这几项新能力
 
 | 能力 | 解决的问题 | 入口 |
 |---|---|---|
@@ -12,6 +12,7 @@
 | **托管运行时** | 串口、四路视觉和面板作为三项用户服务常驻；`xel-run` 预检并登记策略，新策略抢占旧控制权 | [托管运行时](managed-runtime.md) |
 | **速度曲线与速度参数** | 区分请求、导航约束、下发轮速、实测速度；面板可预览/应用速度参数并给 token 授权 | [速度曲线与速度参数](speed-profile.md) |
 | **连续 MLP 5.3** | 108 维当前观测 + 五个 114 维历史槽，匿名底盘池化，输出连续机体系运动与盘球/射门请求 | [MLP 连续策略](modules/mlp.md) |
+| **参数曲线路径点（philia 分支，未合并）** | `FollowExpression` 把受限参数表达式采样成场地位姿，安全规划后沿折线连续前视跟踪；中间采样点不停车 | [参数曲线路径点](follow-expression.md) |
 
 !!! tip "第一次来，只想排一次故障"
     先读[调试与排障](debugging.md)；要查“这一拍为什么没走/为什么这样走”，直接看[策略追踪](strategy-trace.md)，并确认 `Trace.Native=true` 是否真的生效、`metadata.json` 的 `trace_mode.effective` 是什么。
@@ -37,6 +38,7 @@
 | 串口 | IL 以 `Ports.IceLoongPort` 为准（如 `/dev/ttyUSB0`、`/dev/ttyTHS1`）；厂商协议已切到较新的 ESKF 状态格式，上位机与固件必须同批切换 |
 | 直接模式 | 仍保留：`python src/Lsh-Macau.py`、`python src/MLPStrategy.py`、`python src/control_panel.py`（SIM 和开发机） |
 | 托管模式 | `xel-uart` + `xel-vision` + `xel-panel` 常驻，`xel-run <策略.py>` 启动/切换策略；默认只读，三层服务不是旧文档能替代说明的 |
+| 曲线路径分支（非 main） | philia 的 `Software-follow-expression` 工作树在 `feat/navigation-follow-expression@c9f749a`；本地 API 快照在 `test/navigation-follow-expression@1aaa8d9`（同内容 cherry-pick，仅叠加 `navigation.py`、`skills/__init__.py`、新单测）。未合入 main，未接入 `Lsh-Macau.py` |
 | 旧分支说明 | `fix/turn-with-ball-pi5`、`refactor/pi5-jetson-architecture` 的“当前分支”台词和 1066/1082 测试数字属于历史快照，不再当作 main 当前验收结论；新记录看 `Software/docs/reviews/` |
 
 !!! warning "上位机与固件必须同批切换"
@@ -74,6 +76,7 @@
 | 托管模式 | 有串口只读、归零应答与四相机并跑的历史实测；**尚缺**完整台架下失联/强杀/裁判锁定/拔线的物理停车验收，不能把“上层撤权”当成硬件保证。见[托管运行时](managed-runtime.md) |
 | MLP 5.3 | 单测覆盖合同、特征/记忆、执行器、队友链路和预检；仓库无训练权重，随机权重测试不证明比赛能力；需真实样本回放、完整控制链和目标机共载验证 |
 | 视觉/模型导出 | 本地有 Tuna/TensorRT 导出、量化和实拍校准记录（issue #95）；数字只对相应输入尺寸、模型、设备和校准集成立，换模型或平台要重测 |
+| FollowExpression（philia 分支） | 本地分支运行 25 项无硬件单测通过（2026-12-23）；测试用桩底盘/桩时钟，未看到实机验收或性能/跟踪误差记录；不能把单测当成已上车 |
 
 旧页面里的 `1066 passed`、`1082 passed` 来自 12 月中旬之前的 Pi 5 分支提交说明，不是当前 main 或本 Wiki 重建时的验收数字；本 Wiki 不复制未重跑的测试总数。查询测试入口、环境依赖和已知失败边界见[测试与验收](testing.md)。
 
@@ -84,6 +87,7 @@
 | 策略追踪 | VizTracer 函数时间线 + 轨迹双向定位、显式 cause、事件-only 导航复盘、coredumpy | [策略追踪](strategy-trace.md) |
 | 托管运行 | UART/视觉/面板常驻服务，`xel-run` 切换策略，150 ms 授权，MLP 预检 | [托管运行时](managed-runtime.md) |
 | 速度参数 | 默认值单一来源、copy-on-write 参数快照、预览/应用、只读诊断 | [速度曲线与速度参数](speed-profile.md) |
+| 参数曲线路径点（分支） | 受限表达式采样、终点 yaw、安全折线绕禁区、18 cm 前视/制动、2 s 无进展中止；仅 philia feature | [参数曲线路径点](follow-expression.md) |
 | 策略 | `Lsh-Macau.py` 主策略：持球/追球/防守、二点球与顶牛、队友协作 | [策略与运行时](modules/strategy.md) |
 | MLP | 连续中层策略 5.3.0：匿名底盘集合编码、时间槽、队友 16 字节扩展、连续动作 | [MLP 连续策略](modules/mlp.md) |
 | 控制 | 机体系/场地系速度、轮速分配、护栏、速度环与运动安全链 | [运动控制](modules/control.md) |
@@ -99,6 +103,7 @@
 | 新人 | [快速开始](quickstart.md) → [架构总览](architecture.md) → [目录地图](directory-map.md) → `examples/` 示例 |
 | 策略/技能开发 | [策略与运行时](modules/strategy.md) → [技能层](modules/skills.md) → [MLP 连续策略](modules/mlp.md) → [测试与验收](testing.md) |
 | 排障/赛后复盘 | [调试与排障](debugging.md) → [策略追踪与函数时间线](strategy-trace.md) → [控制面板](modules/panels.md) → [速度曲线与速度参数](speed-profile.md) |
+| 写曲线/弧线路径 | [技能层](modules/skills.md) → [参数曲线路径点 FollowExpression](follow-expression.md) → [测试与验收](testing.md)；先确认目标机分支不是 main |
 | 比赛维护 | [运维与发布](operations.md) → [托管运行时](managed-runtime.md) → [上下位机通信](modules/communication.md) → [版本记录](changelog.md) |
 
 ## 站点导航
@@ -111,6 +116,7 @@
 | [策略追踪与函数时间线](strategy-trace.md) | 按函数走线：原生 VizTracer 时间线、轨迹双向定位、dump、开销、限制 |
 | [托管运行时](managed-runtime.md) | 三服务、`xel-run`、控制权/授权/失效、安装回滚与验收边界 |
 | [速度曲线与速度参数](speed-profile.md) | 参数单一来源、预览/应用、速度诊断与实测 |
+| [参数曲线路径点（分支）](follow-expression.md) | `FollowExpression` 表达式语法、连续跟踪、安全中止、测试与合并状态 |
 | 核心模块 | [视觉与定位](modules/perception.md) · [运动控制](modules/control.md) · [技能层](modules/skills.md) · [策略与运行时](modules/strategy.md) · [MLP 连续策略](modules/mlp.md) · [上下位机通信](modules/communication.md) · [控制面板](modules/panels.md) |
 | [调试与排障](debugging.md) | 从症状到原因，先固定证据再改代码 |
 | [测试与验收](testing.md) | 分层测试、门禁、仿真与真机验收、缺依赖时跳过什么 |
@@ -124,6 +130,7 @@
 | 当前功能/部署总入口 | `README.md`（开头“研究与现场调试”）、`docs/MANAGED_RUNTIME.md`、`docs/SPEED_PROFILE.md`、`docs/STRATEGY_TRACE.md` |
 | 追踪实现/接口 | `src/strategy_trace.py`、`src/trace_panel.py`、`src/panel_static/js/components/trace-bridge.js`、`src/tests/test_strategy_trace*.py` |
 | MLP 5.3 | `src/mlp/README.md`、`src/mlp/contracts.py`、`inference.py`、`controller.py`、`skill_executor.py`、`src/MLPStrategy.py` |
+| FollowExpression（分支） | `src/skills/navigation.py` 的 `compile_path_expression` / `FollowExpression`、`src/tests/test_navigation_follow_expression.py`；philia 分支 `c9f749a`，本地 `1aaa8d9` |
 | 分层/目录 | `STRUCTURE.md`、`src/tests/test_architecture_layers.py` |
 | 配置默认值/速度 | `src/ReasonData/config.py`、`src/ReasonData/speed_profile.py` |
 | 实测记录 | `docs/reviews/issue96-skemma-trace.json`、`issue20-skemma.json`、`issue90-*`、`issue95-vision.md` |
@@ -131,4 +138,4 @@
 !!! note "旧文档冲突怎么办"
     `Software/README.md` 仍保留旧 Pi 5 分支章节、旧合同 5.0.0 和未更新测试总数；`src/mlp/README.md`、`contracts.py` 与当前 `docs/` 更接近代码。遇到冲突：先看源码合同与配置默认值，再看该主题的最新评审记录，最后才引用旧发布说明。
 
-继续阅读：[快速开始](quickstart.md) · [策略追踪与函数时间线](strategy-trace.md) · [托管运行时](managed-runtime.md) · [架构总览](architecture.md)
+继续阅读：[快速开始](quickstart.md) · [策略追踪与函数时间线](strategy-trace.md) · [参数曲线路径点（philia 分支）](follow-expression.md) · [架构总览](architecture.md)

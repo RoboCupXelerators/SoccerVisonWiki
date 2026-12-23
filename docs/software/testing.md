@@ -69,6 +69,9 @@ ROBOCUPX_BITS=SIM PYTHONPATH=src python -m pytest src/tests/test_mlp_high_level.
 python -m pytest src/tests/test_speed_profile.py src/tests/test_panel_speed_profile.py -q
 node --test web/control_panel/tests/velocity.test.mjs
 
+# philia follow-expression 分支（未合入 main）：曲线路径点
+python -m pytest src/tests/test_navigation_follow_expression.py -q   # 分支实测 25 passed（桩底盘）
+
 # 托管串口/视觉/策略控制权（可用本机回环/桩；不要在有真实策略时跑）
 python -m pytest src/tests/test_managed_runtime.py src/tests/test_managed_startup.py \
   src/tests/test_strategy_handoff.py src/tests/test_managed_prior.py \
@@ -113,6 +116,7 @@ python -B -m py_compile src/LunaPre/positions.py src/LunaPre/runtime.py src/Luna
 | 策略追踪 | `test_strategy_trace.py`、`test_strategy_trace_modes.py`、`test_strategy_trace_ticks.py`、`test_trace_panel.py`、`test_navigation_event_replay.py` | 开关优先级与降级、同拍编号/显式 cause、只读接口/导入导出、事件-only 导航复盘 |
 | MLP 5.3 / 托管 | `test_mlp_high_level.py`、`test_mlp_team_link.py`、`test_mlp_preflight.py`、`test_managed_runtime.py`、`test_managed_startup.py`、`test_strategy_handoff.py` | 5.3 合同与执行器、队友年龄门、预检失败保留旧授权、三服务/令牌/抢占语义 |
 | 速度曲线/参数 | `test_speed_profile.py`、`test_panel_speed_profile.py`、`web/control_panel/tests/velocity.test.mjs` | 默认值/类型域、预览/应用、COW 快照、诊断与前端曲线 |
+| 参数曲线路径点（philia 分支） | `test_navigation_follow_expression.py` | 受限表达式采样/拒绝 unsafe 语法、连续跟踪不停中间点、禁区绕行、终点 yaw、无进展中止、停止；桩底盘不等于实车验收 |
 
 前端测试不需要构建：用 `node --test` 直接跑 8 个 `.mjs` 文件。`README.md` §4 记录的最新结果是 `46 passed, 0 failed`；v9.0.0-rc.1 发布说明也记录 `46 passed`，v8.1.0 时期是 `38 passed`。
 

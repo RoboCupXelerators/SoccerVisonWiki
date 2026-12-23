@@ -86,6 +86,7 @@ class SkillContext:                     # 观测 + 指令出口
 | --- | --- | --- |
 | `pure_vision.py` | `PureVisionCombat.step(...)` / `step_defend(...)` | 无雷达/纯视觉强攻：切线绕后、三点一线冲球一触即射、阴影守门 |
 | `navigation.py` | `Navigation.Pos2Pos()` / `Navigate2()` / `Move2Path()` / `RestrictedArea()` | 单周期到点、带禁区路径检查的导航、路径遍历、主动脱困 |
+| `navigation.py`（**philia 分支，未合入 main**） | `Navigation.FollowExpression()` / `StopFollowExpression()` / `compile_path_expression()` | 参数曲线路径点连续前视跟踪；沿途不在采样点停车、复用既有导航安全检查；用法见[参数曲线路径点](../follow-expression.md) |
 | `navigation.py` | `move_to_path(...)` / `constrain_robot_velocity(...)` | 无硬件路径函数；运动护栏（被 runtime 注入为底盘 `VelocityGuardFunc`） |
 | `shooting.py` | `ShootingGeometry.ShootWindow()` / `CanShoot()` | 角域射门窗口、遮挡与球门几何；只计算不踢球 |
 | `lockball.py` | `LockBall.LockBallSlip()` / `FastPushChase()` | 机体系追球/锁球；返回 `True` 表示球已在嘴前 |
@@ -103,6 +104,7 @@ class SkillContext:                     # 观测 + 指令出口
 `navigation` / `lockball` / `shooting` / `turn_to_with_ball` / `skill_assembly`
 这五个名字是**实时句柄**（PEP 562 `__getattr__` 延迟解析），不是模块对象。
 所以不要写 `import skills.navigation as m`，需要模块时用 `importlib.import_module`。
+`compile_path_expression` 在 philia 的 follow-expression 分支里才加入 `skills/__init__.py` 的导出；`main` 上没有这个公共函数。`FollowExpression` 只在该分支的 `Navigation` 实例上存在，没有自动接入任何策略。
 
 ## 执行链路
 

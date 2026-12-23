@@ -3,7 +3,7 @@
 Software 仓库采用 **Keep a Changelog 1.1.0 + SemVer 2.0.0**：`CHANGELOG.md` 记录所有正式版与明确标注的分支预发布，`docs/releases/` 存每个版本的发布说明与使用指南。本页按版本线整理每个版本的 2–4 条重点、当前五层架构预发布（`v9.0.0-rc.1`）的破坏性变化，以及 2026 年 9–10 月的阶段更新摘要，最后说明怎么读、怎么新增一条版本记录。
 
 !!! warning "版本线不能跨分支直接比较"
-    `v9.0.0-rc.1` 来自 `refactor/pi5-jetson-architecture` 分支；`v8.2.0-rc.1` 是 `fix/acceptance-20261101` 验收分支的预发布，两者**互不为祖先**。旧 `fix/turn-with-ball-pi5` 的 README 验证数字也不是任何 release tag 的验收结论。本 Wiki 当前同步的是 `main@2c50e45`（2026-12-21），下面单列它的开发线摘要；引用版本结论前先确认分支和 tag。
+    `v9.0.0-rc.1` 来自 `refactor/pi5-jetson-architecture` 分支；`v8.2.0-rc.1` 是 `fix/acceptance-20261101` 验收分支的预发布，两者**互不为祖先**。旧 `fix/turn-with-ball-pi5` 的 README 验证数字也不是任何 release tag 的验收结论。本 Wiki 以 `main@2c50e45`（2026-12-21）为基线，另外收录 philia 的 `feat/navigation-follow-expression@c9f749a`（本地 cherry-pick `1aaa8d9`）未合并功能；两段分开列出。引用版本结论前先确认分支和 tag。
 
 ## main 开发线摘要（2026-12-13 → 2026-12-21，`2c50e45`）
 
@@ -19,6 +19,17 @@ Software 仓库采用 **Keep a Changelog 1.1.0 + SemVer 2.0.0**：`CHANGELOG.md`
 | 其他 | 共享视觉/串口状态独立于策略生命周期；Lsh-Macau 追自由球路径、射门选窗口等在 12-18/19 多次调整 | 单测通过不等于实车表现；本地 CHANGELOG `[Unreleased]` 已注明未上车/未跑模拟器对战 |
 
 快速入口：[策略追踪与函数时间线](strategy-trace.md) · [托管运行时](managed-runtime.md) · [速度曲线与速度参数](speed-profile.md) · [MLP 连续策略](modules/mlp.md) · [Software 总览](index.md)。
+
+## philia 分支功能：参数曲线路径点（2026-12-22，未合入 main）
+
+philia 的 `Software-follow-expression` 工作树在分支 `feat/navigation-follow-expression` 的 `c9f749a` 新增连续路径跟踪，本地等价 cherry-pick 为 `test/navigation-follow-expression@1aaa8d9`。提交只改 `src/skills/navigation.py`、`src/skills/__init__.py`，并新增 `src/tests/test_navigation_follow_expression.py`；与 philia 的三个文件 blob 完全一致。
+
+- **新增 `compile_path_expression(expression, domain, *, samples=65, variable="t")`**：用受限 AST 求值安全地把 `[x_cm, y_cm]` / `[x_cm, y_cm, yaw_deg]` 参数表达式等间隔采样成场地位姿；支持常见数学函数与四则/幂运算，禁止属性、下标、lambda、条件、未知调用；`samples` 2..1024，要求两端点且路径有移动。
+- **新增 `Navigation.FollowExpression(...)` / `StopFollowExpression()`**：首拍从当前位置经安全折线规划到所有采样点，之后每拍按累计弧长取前视点（最多 18 cm）、按剩余距离制动，调用 `FieldMoveVector` 连续跟踪；正常途中不因每个采样点停车，仅终点位置+yaw 同时到窗返回 `True`。支持显式 `speed_mps`（默认 1.0，封顶 1.45 m/s）与 `final_yaw`。
+- **安全边界**：采样点在禁区直接拒绝；相邻采样点间按现有导航图绕行禁区；前视线遇阻会依次缩短（1、0.5、0.25、0.125 倍）否则 `no_safe_lookahead`；无位姿、无许可、重锚停稳、进入禁区或 2 s 内进展不足 1 cm 会停车并丢弃路线。`Pos2Pos` 会丢弃表达式状态，`StopFollowExpression` 显式停车取消。
+- **验证**：本地 `src/tests/test_navigation_follow_expression.py` **25 passed**（2026-12-23，隔离数据目录与空闲示意端口）；测试使用桩底盘/桩时钟，未覆盖实车控制链、轮速限制/定位延迟/跟踪误差，也不证明已部署到 philia 的比赛策略。该分支没有修改 `Lsh-Macau.py`，没有增补正式文档/性能验收；详见[参数曲线路径点](follow-expression.md)。
+
+快速入口：[参数曲线路径点 FollowExpression](follow-expression.md)。
 
 ## 版本线总览
 
@@ -194,7 +205,7 @@ Software 仓库采用 **Keep a Changelog 1.1.0 + SemVer 2.0.0**：`CHANGELOG.md`
 | `legacy` 分支 | ROS2 / LD07/LD06 / 旧 DM2325 兼容运行时单独维护，不跟随本版本号 |
 | 预发布验证数字 | 只对当时的代码/机器成立；不能作为正式版验收依据 |
 
-**说明**：本页历史版本条目保持原文，新增“main 开发线摘要”只对应 `main@2c50e45`（2026-12-21）的本地源码与评审记录；它没有新 tag，不冒充正式发布。旧 release 与当前 main 的关系以 `git log` 和 tag 为准。
+**说明**：本页历史版本条目保持原文；新增“main 开发线摘要”对应 `main@2c50e45`（2026-12-21），“philia 分支功能”对应 `feat/navigation-follow-expression@c9f749a`（本地 `1aaa8d9`，2026-12-22），两者都没有新 tag，不冒充正式发布。旧 release、main 与功能分支的关系以 `git log` 和 tag 为准。
 
 ## 延伸阅读
 
