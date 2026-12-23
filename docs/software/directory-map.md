@@ -13,9 +13,9 @@
 | `examples/` | 五层架构新人教程与可运行示例（**不属于生产模块**） | `examples/README.md`、`07_offline_skills.py` |
 | `configs/` | 每台机器人**现场配置快照**（复数） | `eleos.json`、`skemma.json`、`README.md` |
 | `config/` | 硬件几何/标定等静态描述（单数） | `chassis_geometry.json` |
-| `deploy/` | systemd 部署单元与安装器 | `deploy/systemd/README.md`、`install.sh`、`<robot>/main.service` |
+| `deploy/` | 直接模式的每机 systemd 单元，以及托管模式的 `xel-uart/xel-vision/xel-panel` 用户单元 | `deploy/systemd/README.md`、`install.sh`、`<robot>/main.service`、`managed/xel-*.service` |
 | `Tools/` | 标定验收、性能/射程评测、现场验收工具与历史标定数据 | `Tools/calibration_check/`、`Tools/field_acceptance/` |
-| `web/` | 控制面板前端资源（ES modules） | `web/control_panel/static/`、`web/control_panel/tests/` |
+| `web/` | 控制面板入口页、前端测试与资源目录 | 当前实际 JS/CSS 在 `src/panel_static/`；`web/control_panel/tests/` 仍有测试 |
 | `Records/` | 本地运行/采样/对局记录，**不是代码入口** | `Records/`（被 `.gitignore` 忽略） |
 | `log/` | 本地运行日志、运行档案 | `log/YYYYMM.log`、`log/runs/<RUN_ID>/` |
 | `venv/` | 一键脚本创建的 Python 环境（被忽略） | `venv/bin/python` |
@@ -32,17 +32,18 @@
 | --- | --- | --- | --- |
 | `LunaPre/` | Composition + 0/1/2/5 | 组合根、只读 WorldModel、感知适配、执行适配 | `__init__.py`（对外门面）、`runtime.py`（装配） |
 | `skills/` | 4.Skills | 锁球、绕球转、导航、射门、拦截、防守、溜边等可注入技能 | `__init__.py`（`__all__` + live handle）、`assembly.py`、`context.py` |
-| `vision_utils/` | 1.Perception | 相机采集、视觉后端、融合、场地线定位、标定加载、数据集录制 | `Vision.py`、`PreProcess.py`、`field_localize_worker.py` |
-| `mlp/` | 3.Decision | MLP 契约、观测编码、双层记忆、NumPy 推理、高层技能执行器 | `inference.py`、`features.py`、`skill_executor.py`、`contracts.py` |
+| `vision_utils/` | 1.Perception | 相机采集、视觉后端、场地线定位、共享视觉、模型导出/校准工具 | `Vision.py`、`shared_vision.py`、`PreProcess.py`、`field_localize_worker.py` |
+| `mlp/` | 3.Decision | **连续策略 5.3.0** 契约、108 维观测编码与时间槽、确定性记忆、NumPy 推理、`ContinuousExecutor`、队友链路 | `inference.py`、`features.py`、`skill_executor.py`、`controller.py`、`contracts.py` |
 | `ROS2_Nodes/` | 无（本地） | 本地 ROS2 SDK 构建/安装树，被忽略；主线不使用 ROS2 | 空目录，非入口 |
-| `utils/` | 0.Base + 5.Actuation + Tools | Bits 适配、坐标/预测纯函数、运动闸门、执行追踪、仿真端口/回放 | `IceLoongBits.py`、`XeleratorSimBits.py`、`motion_gate.py`、`coordinates.py` |
+| `utils/` | 0.Base + 5.Actuation + Tools | Bits 适配、坐标/预测纯函数、运动闸门、执行追踪、托管 UART/共享视觉客户端、仿真端口/回放 | `IceLoongBits.py`、`uart_service.py`、`uart_client.py`、`managed_runtime.py`、`motion_gate.py`、`coordinates.py` |
 | `tests/` | 非生产 | pytest 回归与分层门禁 | `conftest.py`（统一 `ROBOCUPX_BITS=SIM`）、`test_architecture_layers.py` |
-| `tools/` | Tools | 独立调试入口：串口基准、队友链路、离线复盘 | `comm_bench.py`、`peer_link_test.py`、`review.py` |
-| `ReasonData/` | 0.Base | 配置 schema/读写、日志、LINK 共享常量、盘球曲线、运行数据目录 | `config.py`（唯一默认值真源）、`team_protocol.py` |
+| `tools/` | Tools | `xel-run` 策略入口、只读 MLP 预检、串口/速度/追踪基准、托管视觉 | `xel-run`、`run_strategy.py`、`comm_bench.py`、`velocity_bench.py`、`trace_bench.py`、`managed_vision.py` |
+| `ReasonData/` | 0.Base | 配置 schema/读写、日志、LINK 共享常量、速度参数校验、盘球曲线、运行数据目录 | `config.py`（唯一默认值真源）、`speed_profile.py`、`team_protocol.py` |
+| `panel_static/` | 面板前端 | 控制面板实际装配的 JS/CSS，原生 ES modules | `js/pages/{overview,vision,control,calibration,trace,settings}.js`、`js/components/trace-bridge.js` |
 | `strategy_trace.py` | 0.Base | 运行档案：VizTracer 轨迹、观测、日志、coredumpy | `python -m strategy_trace run <script>` |
 | `control_panel.py` | Tools | Web 控制面板后端 | `python src/control_panel.py` |
 | `Lsh-Macau.py` | 3.Decision | 当前比赛主策略（双机强协作） | `python src/Lsh-Macau.py` |
-| `MLPStrategy.py` | 3.Decision | MLP 高层技能上机入口 | `python src/MLPStrategy.py`（需要 `mlp_policy.npz`） |
+| `MLPStrategy.py` | 3.Decision | MLP 连续策略上机入口（合同 5.3.0） | `python src/MLPStrategy.py`（需要 `mlp_policy.npz`；无权重不启动） |
 
 `src/` 根目录还有其他文件，按用途区分：
 
@@ -68,7 +69,8 @@
 | `src/MLPStrategy.py` | 手动运行 | `LunaPre`、`mlp`、`strategy_trace` | 加载 `.npz` 权重（`XEL_MLP_MODEL` 或默认 `ReasonData/data/mlp_policy.npz`）；模型缺失/合同不符会直接报错，不启动 |
 | `src/control_panel.py` | 手动 / SSH | `vision_utils`、`trace_panel`；`--no-runtime` 时不初始化 `LunaPre` | 默认 `0.0.0.0:8080`；与策略抢串口/相机，不能同时跑 |
 | `src/diagnose.py` | 手动 | 通过 `LunaPre` 初始化运行时 | `--act` 会动，真机必须架空 |
-| `python -m tools.review` | 手动（在 `src` 下） | `strategy_trace` | 离线读 `log/runs/<RUN_ID>/`，不连机器人 |
+| `python -m strategy_trace` | 手动（在 `src` 下） | `strategy_trace` | `list/show/export/import/run`；不连机器人即可查看/导入 `.xeltrace.zip`，旧 `tools.review` 已移除 |
+| `xel-run <策略.py>` | 托管服务已安装的机器人 | `run_strategy` → 托管 UART/视觉/面板 | 预检并登记策略、撤销旧策略授权；不用于 SIM/未安装服务的直接模式 |
 | `python -m tools.comm_bench` | 手动 | `IceLoongBits` | 运动抑制下的串口节拍/时延实测，串口必须空闲 |
 | `pytest` | CI/本地 | `src/tests/` | 入口是 `pytest.ini` 的 `testpaths` + `pythonpath` |
 
@@ -105,7 +107,9 @@ main.py / Lsh-Macau.py
 | --- | --- |
 | `interface_semantics.md` | 坐标、位姿、哨兵、预测接口的**语义契约**，策略/MLP 的真相来源 |
 | `field_line_localization.md` | 场地线纯视觉定位原理与配置 |
-| `STRATEGY_TRACE.md` | 运行档案、离线 dump、组件调用复盘 |
+| `STRATEGY_TRACE.md` | 按函数走线的运行档案、Native/事件开关、双向定位、离线 dump、事件-only 导航复盘、开销实测 |
+| `MANAGED_RUNTIME.md` | 三服务托管、`xel-run`、控制权/授权/失效、安装与回滚、待验收边界 |
+| `SPEED_PROFILE.md` | 速度曲线/参数的单一来源、预览与应用、四层诊断、`GetVelocityDiagnostics` |
 | `ARCHITECTURE_AUDIT.md` | 五层契约审计、已解决问题、保留接口、验证边界 |
 | `CAMERA_STABLE_PATHS.md` | USB 相机稳定路径与单路重连 |
 | `SELF_MASK.md` | 自车车体静态遮罩 |

@@ -407,7 +407,11 @@ def main() -> int:
             module = module[: -len(".__init__")]
 
         for node, qualname, kind, parent in iter_defs(tree):
-            tokens = [qualname, qualname.split(".")[-1]]
+            # Docs often write a short public helper as ``strategy_trace.tick``.
+            # The unqualified token is filtered as a plain lowercase word by
+            # collect_mentions(), so also look up the module-qualified spelling
+            # (for methods: module.Class.method).
+            tokens = [qualname, qualname.split(".")[-1], f"{module}.{qualname}"]
             hits: list[dict[str, str]] = []
             seen: set[tuple[str, str]] = set()
             for token in tokens:

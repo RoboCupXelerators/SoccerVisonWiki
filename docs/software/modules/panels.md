@@ -1,9 +1,9 @@
 # 控制面板
 
-控制面板是机器人的现场单页控制台：`src/control_panel.py` 在本机启动一个 HTTP 服务，`web/control_panel/` 提供无构建步骤的原生 ES modules 前端。默认端口 `8080`，默认监听 `0.0.0.0`；相机画面、雷达/里程、标定、手动控制、配置表单和策略追踪都在同一个页面体系里。它既是调参入口，也是现场排障时判断「软件看到的世界对不对」的第一手证据。
+控制面板是机器人的现场单页控制台：`src/control_panel.py` 在本机启动一个 HTTP 服务。当前实际装配的页面组件和样式在 `src/panel_static/`（无构建步骤的原生 ES modules）；`web/control_panel/` 保留入口页、文档与前端测试。默认端口 `8080`，默认监听 `0.0.0.0`；相机画面、雷达/里程、速度曲线、标定、手动控制、配置表单和策略追踪都在同一个页面体系里。它既是调参入口，也是现场排障时判断「软件看到的世界对不对」的第一手证据。
 
-!!! warning "先停策略，再开面板"
-    面板启动时会调用 `stop_serial_port_users()`：如果串口被正在跑的策略占着，它会先 `systemctl --user stop lsh-macau`（或对进程发 `SIGINT`）把策略停掉。代码提示：**用完面板后需要手动 `systemctl --user start lsh-macau` 恢复策略**。所以不要在比赛进行中随手点开面板。
+!!! warning "直接模式先停策略；托管模式别另起面板"
+    **直接模式**下面板启动会调用 `stop_serial_port_users()`：如果串口被正在跑的策略占着，它会先 `systemctl --user stop lsh-macau`（或对进程发 `SIGINT`）把策略停掉；用完要手动恢复策略，不要在比赛进行中随手点开面板。**托管模式**不是这个语义：三项用户服务中已有 `xel-panel`，经 socket 接常驻串口/共享视觉，默认只读，策略用 `xel-run` 独立启动/切换。常驻串口服务不会被直接面板停掉；直接模式会把占用的常驻服务当成冲突并提示改用 `XEL_UART_SOCKET`。详见[托管运行时](../managed-runtime.md)。
 
 ## 启动与端口
 
@@ -13,6 +13,8 @@
 source venv/bin/activate
 python src/control_panel.py            # 默认 0.0.0.0:8080
 ```
+
+托管模式已运行 `xel-panel` 时只需把浏览器指向它的 `127.0.0.1:8080`（或经 SSH 转发），**不要按上面命令再起一个**。单独调试/离线复盘才使用 `--no-runtime --no-vision` 的只读本机实例。
 
 只读回放（在本机看下载的档案，不连机器人）：
 
@@ -39,7 +41,7 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 
 | 页面 | 内容 | 主要后端接口 |
 | --- | --- | --- |
-| `#/overview` | 整合雷达（可叠加车周影像背景）、球/自身/队友读数、速度曲线、四向墙距、四路缩略图 | `/api/state`、`/api/surround/frame` |
+| `#/overview` | 整合雷达（可叠加车周影像背景）、球/自身/队友读数、速度曲线与候选参数、四向墙距、四路缩略图 | `/api/state`、`/api/surround/frame`、`/api/speed-profile/*` |
 | `#/vision` | 四路相机与车周环视两段，检测框、耗时、相机状态 | `/api/cam/<slot>`、`/api/state` |
 | `#/control` | 手动控制参数与说明、定位重置、底层连接状态 | `/api/control/*`、`/api/pose/reset` |
 | `#/calibration` | 相机标定（内参/外参/AprilTag 校验）、盘球电流、功率曲线 | `/api/calib/*`、`/api/dribble/*`、`/api/lockball/curve` |
@@ -120,6 +122,13 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 
 注意 `/api/traces/<run>/checkpoint` 是唯一会向运行中的策略进程发信号的接口（请求保存现场）；`/api/traces/import` 只写本地档案文件，其余接口不触达设备或运行中的策略。用法与离线打开方式见[调试与排障](../debugging.md)的策略运行档案一节。
 
+当前页面的核心是**按函数走线**：左边是场地时序轨迹（自身/球/其他底盘，按时间蓝到橙，不同类型线型不同），右边是 VizTracer 1.1.1 原装 Perfetto v52 函数时间线。点击轨迹/拖时间轴会定位右侧的函数区间；选择右侧函数/时间范围会跳回左侧对应时刻。原生 viewer 由安装的 VizTracer 包在同源 `/trace-viewer/` 提供，不依赖公网 CDN；`src/panel_static/js/components/trace-bridge.js` 绑定它的选择/窗口消息，升级依赖要复验双向适配。
+
+- **默认只记事件**（`events.jsonl` + 退出/异常时 `scene.coredumpy`）。函数时间线需在 `config.json` 显式设 `Trace.Native=true`，并安装 `viztracer==1.1.1`；实际是否生效看 `metadata.json` 的 `trace_mode.effective`。`Trace.NativeArgs=true` 会采集参数且实测明显超期，只能暂停控制后诊断。
+- 运行中“保存现场”只在策略下一个 step 边界冻结函数采集并写 trace/coredumpy，可能等待；不是零开销。运行中下载 `.xeltrace.zip` 是已写记录快照，保存现场前可能没有 `trace.json`。
+- 左侧轨迹遇缺失位姿不连线，预测箭头不是命中概率；其他底盘编号是观测轨迹编号，不代表敌我身份。详见[策略追踪与函数时间线](../strategy-trace.md)。
+- 追踪页/接口结果只用于回放和排查；导入不执行档案中的 Python，也不会重放物理输出或连接设备。
+
 ## 配置、记录与系统状态
 
 `#/settings` 页完全由后端 schema 驱动，前端不硬编码配置字段；保存时只把与默认值不同的键写回 `config.json`（v9.0.0-rc.1 起还支持 `Settings.reload()` / `refresh_if_changed()` 热重载）。
@@ -184,11 +193,13 @@ Kaiser 接入步骤（在机器人上确认 `--help` 支持超时参数、用专
 | 手动控制没反应 | 开关是否打开、裁判是否放行、是否超过 0.45 s 心跳、浏览器是否失焦 |
 | 页面自动退出 | 是否为 Kaiser 启动的实例、`/api/panel/lifecycle` 的 `idle_timeout_seconds` |
 | 策略没起来 | 面板启动时把串口占用的策略停掉了；手动 `systemctl --user start lsh-macau` |
-| 档案页 503 | 机器人上没装 `viztracer`；按 `requirements.txt` 安装 |
+| 档案页 503 | 机器人上没装 `viztracer`；按 `requirements.txt` 安装；仅事件模式不需要函数时间线也能回放 |
 
 ## 延伸阅读
 
 - [调试与排障](../debugging.md)：先用面板看哪些量，再去翻策略档案。
+- [策略追踪与函数时间线](../strategy-trace.md)：函数时间线、轨迹双向定位、dump 与开销。
+- [速度曲线与速度参数](../speed-profile.md)：面板的预览/应用、token 与四条速度线。
 - [测试与验收](../testing.md)：控制面板前端 `node --test` 与后端 `test_control_panel_*` 的跑法。
 - [快速开始](../quickstart.md)：首次部署与启动顺序。
 - [运维与发布](../operations.md)：systemd、Kaiser 与长时间运行。

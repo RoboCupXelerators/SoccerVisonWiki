@@ -3,7 +3,22 @@
 Software 仓库采用 **Keep a Changelog 1.1.0 + SemVer 2.0.0**：`CHANGELOG.md` 记录所有正式版与明确标注的分支预发布，`docs/releases/` 存每个版本的发布说明与使用指南。本页按版本线整理每个版本的 2–4 条重点、当前五层架构预发布（`v9.0.0-rc.1`）的破坏性变化，以及 2026 年 9–10 月的阶段更新摘要，最后说明怎么读、怎么新增一条版本记录。
 
 !!! warning "版本线不能跨分支直接比较"
-    `v9.0.0-rc.1` 来自 `refactor/pi5-jetson-architecture` 分支；`v8.2.0-rc.1` 是 `fix/acceptance-20261101` 验收分支的预发布，两者**互不为祖先**。当前工作树（`fix/turn-with-ball-pi5`）的 README 验证数字也不是任何 release tag 的验收结论。引用版本结论前先确认分支和 tag。
+    `v9.0.0-rc.1` 来自 `refactor/pi5-jetson-architecture` 分支；`v8.2.0-rc.1` 是 `fix/acceptance-20261101` 验收分支的预发布，两者**互不为祖先**。旧 `fix/turn-with-ball-pi5` 的 README 验证数字也不是任何 release tag 的验收结论。本 Wiki 当前同步的是 `main@2c50e45`（2026-12-21），下面单列它的开发线摘要；引用版本结论前先确认分支和 tag。
+
+## main 开发线摘要（2026-12-13 → 2026-12-21，`2c50e45`）
+
+这段改动**尚无新版本 tag**，不是正式发布；下列只列可从本地源码/评审记录复核的能力与边界。
+
+| 主题 | 变更 | 验证/边界 |
+|---|---|---|
+| 策略追踪：函数时间线（#96） | `strategy_trace` 两入口共用开关解析；`Trace.Enabled=true` 默认只记事件，`Native=false`、`NativeArgs=false`；Native 用 VizTracer 1.1.1 原装 Perfetto v52；左侧雷达轨迹与右侧函数区间双向定位；新增 `navigation_calls(events, metadata)` 按显式 `cause_id` 复盘事件-only 的 `Pos2Pos`/`velocity_guard`；运行中 checkpoint 只登记并等 step 边界 | Skemma 固定合成球轨迹实测（2026-12-17）：仅事件 P95 3.737 ms vs 关闭 3.313 ms；Native 无参数 P95 6.726 ms；Native 含参数 P50 26.080 ms、超期 100%；不够独立实机验收。详见[策略追踪](strategy-trace.md) |
+| 托管运行时与服务（#90） | `xel-uart` / `xel-vision` / `xel-panel` 三项用户服务；`xel-run` 预检、登记和切换策略；150 ms 授权/有效期，新策略优先，手控 token 分页；MLP `STRATEGY_PREFLIGHT="mlp-policy"` 在 import 前只读校验 5.3 权重 | 有只读/归零应答和四相机并跑记录；失联/强杀/裁判锁定/拔线的最终物理停车仍需台架独立验收。详见[托管运行时](managed-runtime.md) |
+| 速度曲线与参数（#20） | 默认只来自 `DEFAULT_CONFIG`，类型/单位/域统一校验；`Car` 私有 COW 参数快照；预览/应用 API 与只读 `GetVelocityDiagnostics()`；轮速上限/转向降速/饱和/斜率等统一 | Orin Nano Super 上诊断/预览 p99 低于 0.5 ms 预算（函数调用计时，不含网络/绘制/物理）。详见[速度曲线与速度参数](speed-profile.md) |
+| 连续 MLP 5.0 → 5.3 | 合同升到 **5.3.0**：108 维当前观测 + 五个 114 维时间槽 + 6 位动作掩码，匿名三底盘集合编码、历史对齐、ESP32 队友观测/共享球/传球要球；动作从 4 模式离散技能改为连续运动 + 盘球/踢球请求 | 仓库不附带权重，缺权重直接失败；测试是随机权重/模拟执行器，不证明比赛能力。详见[MLP 连续策略](modules/mlp.md) |
+| 视觉/模型导出（#95） | 新增 TensorRT 静态 FP16 引擎导出/验证、Torch/CUDA 回退覆盖、实拍校准与延迟/精度记录 | 数字只对相应模型、输入、设备和校准集成立；须按目标机重测。见本地 `docs/reviews/issue95-vision.md` |
+| 其他 | 共享视觉/串口状态独立于策略生命周期；Lsh-Macau 追自由球路径、射门选窗口等在 12-18/19 多次调整 | 单测通过不等于实车表现；本地 CHANGELOG `[Unreleased]` 已注明未上车/未跑模拟器对战 |
+
+快速入口：[策略追踪与函数时间线](strategy-trace.md) · [托管运行时](managed-runtime.md) · [速度曲线与速度参数](speed-profile.md) · [MLP 连续策略](modules/mlp.md) · [Software 总览](index.md)。
 
 ## 版本线总览
 
@@ -172,14 +187,14 @@ Software 仓库采用 **Keep a Changelog 1.1.0 + SemVer 2.0.0**：`CHANGELOG.md`
 
 | 容易混淆 | 事实 |
 | --- | --- |
-| 当前工作树的 README 数字 | 是 `fix/turn-with-ball-pi5` 分支的自测记录，不是任何 release tag 的验收结论 |
+| 当前 main（`2c50e45`）与旧 README 数字 | README 里 1066/1082 等是旧 `fix/turn-with-ball-pi5` 分支的自测记录，不是任何 release tag 或当前 main 重跑的验收结论 |
 | `v8-20261023` | 日期标签的正式版，没有独立发布说明文件，不要与 `v8.1.0` 混为同一版 |
 | `v8.2.0-rc.1` | `fix/acceptance-20261101` 分支的预发布，与 `v9.0.0-rc.1` 互不为祖先 |
-| `v9.0.0-rc.1` 与 MLP | 该预发布 CHANGELOG 写明移除 `src/mlp/` 与 `MLPStrategy.py`；当前工作树包含这两者且合同为 `4.1.0`，两条分支的结论不要互套 |
+| `v9.0.0-rc.1` 与 MLP | 该预发布 CHANGELOG 写明移除 `src/mlp/` 与 `MLPStrategy.py`；当前 main 包含这两者且合同已为 **5.3.0**（连续策略，不是旧的 4 模式实现），两条分支的结论不要互套 |
 | `legacy` 分支 | ROS2 / LD07/LD06 / 旧 DM2325 兼容运行时单独维护，不跟随本版本号 |
 | 预发布验证数字 | 只对当时的代码/机器成立；不能作为正式版验收依据 |
 
-**待验证**：当前工作树与各 release tag 的对应关系（`git rev-parse`）、`v8.2.0-rc.1` 的完整验证记录。本页只根据仓库内 `CHANGELOG.md`、`docs/releases/` 与团队日志整理，没有执行 git 操作，无法确认工作区是否夹带未发布的本地改动。
+**说明**：本页历史版本条目保持原文，新增“main 开发线摘要”只对应 `main@2c50e45`（2026-12-21）的本地源码与评审记录；它没有新 tag，不冒充正式发布。旧 release 与当前 main 的关系以 `git log` 和 tag 为准。
 
 ## 延伸阅读
 

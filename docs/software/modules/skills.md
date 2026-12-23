@@ -209,5 +209,5 @@ assert calls and calls[0][0] < 0.0
 
 - 策略如何选择/调用技能：[策略与运行时](strategy.md)
 - 运动出口与安全链细节：[运动控制](control.md)
-- MLP 高层技能怎么调度到本层：[MLP 高层策略](mlp.md)
+- 连续 MLP 5.3 如何经 `ContinuousExecutor` 使用安全接口：[MLP 连续策略](mlp.md)
 - 技能层测试与离线验收：[测试与验收](../testing.md)

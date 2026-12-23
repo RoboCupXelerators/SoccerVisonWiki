@@ -103,13 +103,13 @@ def RobotVelocity(self):
 | 1 | 裁判是否放行 | `/api/state` 的 `motion_gate`；`UnitedPosition.MotionGate()` 快照 |
 | 2 | 位姿是否有效 | `/api/state` 的 `robot_pose_valid`；`WorldState.pose` 的 `valid` / `pose_dead` / `source`；首次采样可能返回 `POSE_NOT_FOUND`，连续采 2–3 次再判断 |
 | 3 | 是否在禁区/被护栏限速 | 面板雷达与禁区几何；执行分支里的 `restricted_recovery` |
-| 4 | 输出有没有下发 | 策略档案 `CanMove` 组件：运动许可、`RobotMoveVector` 参数、`velocity_guard` 裁剪结果 |
+| 4 | 输出有没有下发 | 策略档案本拍的事件与函数时间线：许可、`RobotMoveVector` 请求、`velocity_guard` 裁剪和底层返回；四条速度线见[速度曲线与速度参数](speed-profile.md) |
 | 5 | 串口/端口是否被占 | 模拟器机器人 1 命令端口 `20001` 是否被占；`lsof -i :20001`；面板会停掉占串口的策略 |
 | 6 | 配置后端是否匹配 | `RoboInfo.Bit` 是 `IL` 还是 `SIM`；`config.json` 与固件协议是否配套 |
 
 ### 有球却判丢球 / 丢球
 
-先分清「视觉没看到球」还是「持球判定没通过」：看 `BallStatus()` 的输入（机体系球位、盘球电流、捕获窗口）与 `/api/state` 的 `ball_pos_cm` / `has_ball`。常见分支：球在嘴前窗口外、电流未受载且 `BALL_STATUS_REQUIRE_LOAD=True`；若走 MLP 策略，还要看踢球后的重新武装窗口（`KICK_REARM_S = 1.0 s`）。用档案的 `BallStatus` 组件看 `Ball.possession` 的原始值、过滤值和显式持球信号，再用 `--tick` 核对捕获窗口与电流受载。
+先分清「视觉没看到球」还是「持球判定没通过」：看 `BallStatus()` 的输入（机体系球位、盘球电流、捕获窗口）与 `/api/state` 的 `ball_pos_cm` / `has_ball`。常见分支：球在嘴前窗口外、电流未受载且 `BALL_STATUS_REQUIRE_LOAD=True`；若走 MLP 策略，还要看踢球后的重新武装窗口（`KICK_REARM_S = 1.0 s`）。在档案里按时间轴定位到对应一拍，核对原始观测、显式决策事件和函数时间线；业务持球判断若未用 `trace.decision` 标注，就只能看到原始值，不能期待旧版 `BallStatus` 组件界面。
 
 ### 机器人方向反了
 
@@ -161,35 +161,40 @@ def RobotVelocity(self):
 
 ## 策略运行档案（STRATEGY_TRACE）
 
-现场抓取（在 `Software/src` 下）：
+完整的字段、配置矩阵、双向定位、离线导入和开销数据见[策略追踪与函数时间线](strategy-trace.md)。现场最小流程（在 `Software/src` 下）：
 
 ```bash
-XEL_TRACE=1 XEL_TRACE_COMPONENTS=1 python3 Lsh-Macau.py
-python3 -m tools.review                     # 复盘最近一次运行
-python3 -m tools.review --component BallStatus
-python3 -m tools.review --tick 183
+# 默认 Trace.Enabled=true：自动记 events.jsonl + 退出/异常时的 scene.coredumpy
+python Lsh-Macau.py
+
+# 要按函数走线，在 config.json 显式开启（默认 Native=false）：
+# {"Trace": {"Enabled": true, "Native": true, "NativeArgs": false}}
+
+python -m strategy_trace show <RUN_ID> --limit 50
+python -m strategy_trace export <RUN_ID> /tmp/run.xeltrace.zip
+python -m strategy_trace import /tmp/run.xeltrace.zip
 ```
 
-每次运行默认写 `log/runs/<UTC时间_PID_随机编号>/`，可用 `XEL_TRACE_DIR` 指定父目录、`XEL_TRACE=0` 关闭自动录制；从 v8.1.0-rc.2 起也可在 `config.json` 的 `Trace.Enabled` / `Trace.Native` 配置。下载 `.xeltrace.zip` 后，在另一台电脑用只读面板导入：
+每次运行默认写 `log/runs/<UTC时间_PID_随机编号>/`（`XEL_TRACE_DIR` 可改父目录；`XEL_TRACE=0/off/false` 最高优先，关闭全部记录；`XEL_TRACE=1/on/true` 只强制事件，不改变 Native）。是否真正录到函数时间线，以 `metadata.json` 的 `trace_mode.effective` 和顶层 `native` 为准；缺 VizTracer 或初始化失败时保留事件并写降级原因，不会假装有 `trace.json`。旧的 `XEL_TRACE_COMPONENTS`、`tools.review`、组件复盘字段已经退出主线，不要照旧命令跑。
+
+下载 `.xeltrace.zip` 后，在另一台电脑用只读面板导入：
 
 ```bash
 python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-vision
 ```
 
-随后在浏览器打开面板，进入「策略追踪」页导入 `.xeltrace.zip`。
+浏览器打开「策略追踪」页导入 `.xeltrace.zip`。导入只读 JSON/源码，不执行档案中的 Python。**点击左侧轨迹/拖时间轴 → 右侧 Perfetto 定位到对应函数区间；选择函数/区间 → 左侧轨迹回到对应时刻。** 运行中点「保存现场」只在下一个 step 边界冻结函数采集并写 coredumpy，不是每帧零开销操作；运行中「下载 dump」可能还不含 `trace.json`。
 
-档案能回答的问题：
+档案回答三类问题：
 
-| 问题 | 先看组件 | 再核对 |
-| --- | --- | --- |
-| 有球却没有持球 | `BallStatus` | `Ball.possession` 原始值/过滤值/显式持球信号、捕获窗口与电流受载 |
-| 预测突然消失 | `PredictAt` | `valid`、`reason`、`age_s` 与预测时长；区分 `no_history` 和过旧观测 |
-| 车突然不动 | `CanMove` | 运动许可、`RobotMoveVector` 参数、`velocity_guard` 裁剪结果与输出记录 |
-| 队友信息过期 | `PeerStateAge` | `Communication.Receive`、`Positions.PeerState` 与本拍分支 |
-| 定位改变后动作异常 | `FieldRobotPose` | `pose_mode`、`pose_fused` 与分支 |
+| 问题 | 先看 |
+| --- | --- |
+| 场上怎么走、这一拍调用了哪些函数/多久 | 左侧轨迹 + 右侧 VizTracer 函数时间线；`file_info.json` 保留启动时源码行号 |
+| 业务为何选这个分支、输出了什么 | `events.jsonl` 中显式 `decision`/`output`/`constraint` 事件及其 `cause_id`（策略需用 `trace.decision`/`trace.because` 标注；原生调用不等于任意 `if` 的数据流） |
+| 没装 VizTracer、只有事件时为何没动 | `strategy_trace.navigation_calls(events, metadata)` 按 `cause_id` 复盘 `Pos2Pos`/`velocity_guard`；样例在 `src/tests/fixtures/issue96_navigation/` |
 
 !!! note "档案的边界"
-    函数时间线与显式 `cause_id` 不自动解释任意 `if`；调用过某方法不代表策略用了它的返回值；**输出记录不证明车轮实际运动**。`tick=0` 的启动/退出/后台线程记录不能当成同一个周期。手动「保存现场」会短暂暂停函数采集，不是零开销操作。
+    调用过某方法不代表策略用了它的返回值；**输出记录不证明车轮实际运动**。`tick=0` 的启动/退出/后台线程记录不是周期号。Native 含参数实测会明显超期（P50 约 26 ms），只应在暂停控制后诊断；Native 无参数也有额外开销。默认只开事件；缺函数时间线、页面 503、误用 `tools.review` 时先按[策略追踪页](strategy-trace.md)核对。
 
 ## 证据纪律
 

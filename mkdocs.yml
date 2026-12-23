@@ -75,6 +75,9 @@ nav:
       - 快速开始: software/quickstart.md
       - 架构总览: software/architecture.md
       - 目录地图: software/directory-map.md
+      - 策略追踪与函数时间线: software/strategy-trace.md
+      - 托管运行时: software/managed-runtime.md
+      - 速度曲线与速度参数: software/speed-profile.md
       - 函数索引: software/symbols.md
       - API 参考: api/generated/index.md
       - 核心模块:
@@ -82,7 +85,7 @@ nav:
           - 运动控制: software/modules/control.md
           - 技能层: software/modules/skills.md
           - 策略与运行时: software/modules/strategy.md
-          - MLP 高层策略: software/modules/mlp.md
+          - MLP 连续策略 5.3: software/modules/mlp.md
           - 上下位机通信: software/modules/communication.md
           - 控制面板: software/modules/panels.md
       - 调试与排障: software/debugging.md

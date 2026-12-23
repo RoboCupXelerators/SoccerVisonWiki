@@ -3,7 +3,7 @@
 这套测试体系分四挡：**静态门禁**证明分层与依赖方向没有被破坏，**单元/集成测试**证明契约与时序分支，**前端 `node --test`** 证明面板逻辑，**模拟器与实机验收**证明机器人在世界上真的按预期动。前两挡在任意开发机可跑，后两挡必须绑定 Unity、树莓派/Jetson 或整机环境。本页给命令、预期量级和提交前检查清单。
 
 !!! note "预期数字是「量级」不是承诺"
-    各版本发布说明里的 `passed` / `skipped` 数量会随分支、依赖和硬件变化。请把下表当作「跑通时大概是什么规模」的参照；判断是否通过看 **failed 为 0** 和 `skipped` 的原因，不要拿旧版本的精确数字卡当前分支。
+    各版本发布说明里的 `passed` / `skipped` 数量会随分支、依赖和硬件变化。本页表格保留分支/版本的**历史记录**，其中 `1066 passed` / `1082 passed` 是 12 月中旬之前 Pi 5 分支提交说明的数字，不是本地 main `2c50e45` 或本次 Wiki 更新的重跑结果。判断是否通过看 **failed 为 0** 和 `skipped` 的原因，不要拿旧版本的精确数字卡当前分支。
 
 ## 测试分层
 
@@ -52,6 +52,29 @@ cd src && PYTHONPATH=. PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
 node --test 'web/control_panel/tests/*.test.mjs'
 ```
 
+当前 main 新功能的专项回归（`Software/` 下）：
+
+```bash
+# 追踪：Native/事件开关、每拍编号、外部导航事件复盘、bench、只读面板
+python -m pytest src/tests/test_strategy_trace.py src/tests/test_strategy_trace_modes.py \
+  src/tests/test_strategy_trace_ticks.py src/tests/test_navigation_event_replay.py \
+  src/tests/test_trace_bench.py src/tests/test_trace_panel.py -q
+
+# 连续 MLP 5.3：控制器/执行器/特征、队友链路、只读预检、分层
+ROBOCUPX_BITS=SIM PYTHONPATH=src python -m pytest src/tests/test_mlp_high_level.py \
+  src/tests/test_mlp_team_link.py src/tests/test_mlp_preflight.py \
+  src/tests/test_architecture_layers.py -q
+
+# 速度曲线/参数与面板
+python -m pytest src/tests/test_speed_profile.py src/tests/test_panel_speed_profile.py -q
+node --test web/control_panel/tests/velocity.test.mjs
+
+# 托管串口/视觉/策略控制权（可用本机回环/桩；不要在有真实策略时跑）
+python -m pytest src/tests/test_managed_runtime.py src/tests/test_managed_startup.py \
+  src/tests/test_strategy_handoff.py src/tests/test_managed_prior.py \
+  src/tests/test_uart_fault_recovery.py -q
+```
+
 无硬件时优先做语法检查，而不是拉起运行时：
 
 ```bash
@@ -87,7 +110,9 @@ python -B -m py_compile src/LunaPre/positions.py src/LunaPre/runtime.py src/Luna
 | 入口与生命周期 | `test_software_entrypoints.py` | LunaPre 入口、运行时初始化、退出清理 |
 | 控制面板后端 | `test_control_panel_*.py` | 手动控制、权限门控、串口守卫、静态资源与性能、空闲生命周期 |
 | 前端纯逻辑 | `web/control_panel/tests/*.test.mjs` | 直接 import `core/` 模块，不依赖浏览器；覆盖 trace、manual、velocity、surround、statusbar 等 |
-| 策略追踪 | `test_strategy_trace.py`、`test_trace_panel.py` | 档案序列化、只读接口、导入导出 |
+| 策略追踪 | `test_strategy_trace.py`、`test_strategy_trace_modes.py`、`test_strategy_trace_ticks.py`、`test_trace_panel.py`、`test_navigation_event_replay.py` | 开关优先级与降级、同拍编号/显式 cause、只读接口/导入导出、事件-only 导航复盘 |
+| MLP 5.3 / 托管 | `test_mlp_high_level.py`、`test_mlp_team_link.py`、`test_mlp_preflight.py`、`test_managed_runtime.py`、`test_managed_startup.py`、`test_strategy_handoff.py` | 5.3 合同与执行器、队友年龄门、预检失败保留旧授权、三服务/令牌/抢占语义 |
+| 速度曲线/参数 | `test_speed_profile.py`、`test_panel_speed_profile.py`、`web/control_panel/tests/velocity.test.mjs` | 默认值/类型域、预览/应用、COW 快照、诊断与前端曲线 |
 
 前端测试不需要构建：用 `node --test` 直接跑 8 个 `.mjs` 文件。`README.md` §4 记录的最新结果是 `46 passed, 0 failed`；v9.0.0-rc.1 发布说明也记录 `46 passed`，v8.1.0 时期是 `38 passed`。
 
@@ -97,8 +122,8 @@ python -B -m py_compile src/LunaPre/positions.py src/LunaPre/runtime.py src/Luna
 
 | 场景 | 命令 / 条件 | 记录结果 |
 | --- | --- | --- |
-| 开发机全量（当前 README） | macOS arm64，`ROBOCUPX_BITS=SIM PYTHONPATH=src pytest src/tests -k "not fresh_interpreter" -q` | `1066 passed, 10 skipped, 2 deselected` |
-| 真机全量（当前 README） | Pi 5 + Hailo，含独立解释器隔离与 `hailo_platform` | `1082 passed, 5 skipped, 1 deselected`，`0 failed` |
+| 开发机全量（历史 Pi 5 分支记录，非当前 main） | macOS arm64，`ROBOCUPX_BITS=SIM PYTHONPATH=src pytest src/tests -k "not fresh_interpreter" -q` | `1066 passed, 10 skipped, 2 deselected` |
+| 真机全量（历史 Pi 5 分支记录，非当前 main） | Pi 5 + Hailo，含独立解释器隔离与 `hailo_platform` | `1082 passed, 5 skipped, 1 deselected`，`0 failed` |
 | 架构 + WorldState/技能/示例组 | v9.0.0-rc.1 发布说明 | `82 passed`（含 3 项示例 smoke） |
 | v9.0.0-rc.1 全量 | macOS，默认排除 camera | `1048 passed, 2 failed, 9 skipped, 1 deselected`；2 failed 是 macOS `pty` 资源耗尽 |
 | v8.1.0 全量（历史 main） | 干净检出 | `793 passed, 6 failed, 6 skipped`；3 项为现场 `config.json` 差异，3 项为环境（pty ×2、缺 viztracer ×1） |
@@ -146,7 +171,7 @@ python -m src.utils.XeleratorSceneControl set_ball --x 55 --y 35
 
 | 项目 | 做法 | 通过标准（README §4 / `AGENT.md` 记录） |
 | --- | --- | --- |
-| 全量 pytest | 真机 venv 内跑全量（含 `hailo_platform`、`ArisuIntelligence`、独立解释器） | `1082 passed, 5 skipped, 1 deselected`，`0 failed` |
+| 全量 pytest | 真机 venv 内跑全量（含 `hailo_platform`、`ArisuIntelligence`、独立解释器） | 历史 Pi 5 分支为 `1082 passed, 5 skipped, 1 deselected`；当前 main 需在目标环境重跑，不能用旧数字代替 |
 | 串口安全基准 | `tools.comm_bench --port /dev/ttyUSB0 --seconds 15 --rate 75`，`motion_inhibit=True` | 轮速/盘球恒 0；记录复合帧 p50、`LINK_GET` p50 与超时节拍 |
 | 链路节拍（60/75/100 Hz） | `PYTHONPATH=src venv/bin/python -m tools.comm_bench --seconds 25 --rate 75 --noflush --link-interval 0.033 --slow-interval 0.033 --link-timeout 0.01` | 60 Hz 实测 59.9 Hz；75 Hz 平均 73.4–74.5 Hz、1–2% 漏拍；100 Hz 平均 96–97 Hz、3–4% 漏拍，暂不作默认 |
 | 离屏定位微基准 | 4 路 640×480 共享内存定位 30 帧 | `mean = 14.05 ms`（p50 14.01、p95 14.42、max 15.20）；`ROI_REFINE` mean 0.21 ms |
@@ -195,7 +220,9 @@ python -m src.utils.XeleratorSceneControl set_ball --x 55 --y 35
 ## 已知限制
 
 - macOS 上 `test_referee_serial.py` 可能因 `pty.openpty()` 资源耗尽失败（`out of pty devices`），与发布代码无关。
-- 缺 `scipy` 时 3 项外参测试跳过；缺 `viztracer` 时 5 项档案测试跳过；缺 `torch` 时 1 项 Tuna/MLP 前向对照跳过；缺 `hailo_platform` 时 Hailo 相关测试跳过。
+- 缺 `scipy` 时外参测试可能跳过；缺 `viztracer` 时原生函数时间线相关档案测试会跳过/降级，但事件-only 路径仍可运行；缺 `torch` 时 Tuna/MLP 前向对照可能跳过；缺 `hailo_platform` 时 Hailo 相关测试跳过。具体条数以本地 main 实际重跑为准。
+- 缺 MLP 权重（仓库不附带）时，真实模型加载/比赛能力不能由单测替代；随机权重前向/合同测试通过不等于策略可上场。
+- 函数时间线默认 `Native=false`；只跑事件模式测试不能证明 VizTracer 二进制、浏览器嵌入或双向定位在该目标机上工作。Native 含参数实测会超期，只作暂停后的诊断。
 - 全量测试默认排除 camera 相关用例；视觉真实相机行为需在机器人上另做验收。
 - 测试数量会随分支变化，不要把历史数字当成当前必须满足的精确值。
 

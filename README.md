@@ -8,7 +8,7 @@ RoboCup 加速器战队 **Software** 仓库的 GitHub Pages 知识库，同时�
 
 | 目录 | 内容 |
 | --- | --- |
-| `docs/software/` | Software 主线：快速开始、五层架构、感知/控制/技能/策略/MLP/通信、调试、测试、运维与版本记录 |
+| `docs/software/` | Software 主线：快速开始、五层架构、感知/控制/技能/策略/MLP 5.3、**策略追踪与函数时间线**、托管运行时、速度曲线、通信、调试、测试、运维与版本记录 |
 | `docs/team/` | 团队知识库：机械/视觉/编程进阶、架构分析、赛季日志、规范、指南、AprilTag 工具与带注释源码 |
 | `docs/assets/` | 站点样式 |
 | `docs/search.md` | Pagefind 搜索页 |

@@ -31,9 +31,9 @@
 | 2.WorldModel | 只读世界快照：位姿、球、球门、队友、裁判、运动闸门；不持有技能、不下发命令 | Base、Perception、WorldModel | `src/LunaPre/{world_state,positions,peer_view}.py`、`LunaPre/{enemy_tracker,goal_orientation}.py` |
 | 3.Decision | 决策：读世界快照，选择技能/分支；当前主策略与 MLP 策略入口 | Base、Perception 语义接口、WorldModel、Decision、Skills | `src/Lsh-Macau.py`、`src/MLPStrategy.py`、`src/mlp/` |
 | 4.Skills | 可复用动作与几何：锁球、绕球转、导航、射门、拦截、防守等，接收注入的观测/命令接口 | Base、Perception 语义接口、WorldModel、Skills | `src/skills/`、`src/LunaPre/strategy_tools.py` |
-| 5.Actuation | 执行适配：LINK 通信、外设、底盘混控与限幅、Bits 驱动、运动闸门 | Base、Actuation | `src/LunaPre/{communication,peripherals}.py`、`src/LunaPre/motion/`、`src/utils/{IceLoongBits,motion_gate}.py` |
+| 5.Actuation | 执行适配：LINK 通信、外设、底盘混控与限幅、Bits 驱动、运动闸门、托管 UART 客户端/服务端 | Base、Actuation | `src/LunaPre/{communication,peripherals}.py`、`src/LunaPre/motion/`、`src/utils/{IceLoongBits,motion_gate,uart_client,uart_service}.py` |
 | Composition | 读 `RoboInfo.Bit` 选择 SIM/IL 后端，构造硬件对象，注册 providers，装配技能 | Base、Perception、WorldModel、Skills、Actuation（不反向依赖 Decision） | `src/LunaPre/__init__.py`、`src/LunaPre/runtime.py` |
-| Tools | 面板、诊断、复盘、链路测试等独立入口 | 所有层 + Tools | `src/control_panel.py`、`src/diagnose.py`、`src/tools/` |
+| Tools | 面板、诊断、函数时间线复盘、链路/速度/追踪基准、策略启动入口等独立入口 | 所有层 + Tools | `src/control_panel.py`、`trace_panel.py`、`src/diagnose.py`、`src/tools/`（含 `xel-run`、`run_strategy.py`） |
 
 ```text
 Composition（装配运行时各层；不反向依赖 3.Decision）
@@ -130,6 +130,10 @@ node --test web/control_panel/tests/*.mjs
 5. `build_skill_assembly()`：把 `SkillWorld`/`SkillContext`、`LockBall`、`TurnController`、`Navigation`、`ShootingGeometry`、`PureVisionCombat` 装配成 `SkillAssembly`，并暴露 `lockball`/`turn_to_with_ball`/`navigation`/`shooting` 实时句柄。
 6. 3.Decision 层（`Lsh-Macau.py` 或 `MLPStrategy.py`）每拍调用 `GetWorldState()` 读快照，再调用技能或 `chassis`/`peripheral` 下达意图；5.Actuation 负责把意图变成轮速、盘球、踢球与串口帧。
 
+### 托管模式新增的进程边界
+
+main 当前在原有直接模式之外新增了三项常驻用户服务：`xel-uart`（独占 IL 串口、唯一串口状态拥有者与授权真源）、`xel-vision`（独占四相机、提供共享视觉与位姿先验）、`xel-panel`（仅 `127.0.0.1:8080`，默认只读）。策略不再自己开串口/相机，而是在首次主线程申请时由 `xel-run` 登记、预检并争抢控制权；失效/过期/换权由服务端撤销并按约 150 ms 有效期处理。**分层 DAG 没有因此取消**：`utils.uart_client` / `uart_service` 在 5.Actuation，`utils.managed_runtime` 在 Base，`run_strategy` 属于 Tools；策略仍只走组合根公开接口。不要把“服务化”误解成 Decision 可以直接 import 驱动。控制权、安装/回滚、速度参数 token 和未验收硬件边界见[托管运行时](managed-runtime.md)；策略启动与 MLP 只读预检见其 `xel-run` 一节。
+
 | 装配物 | 构造点 | 谁消费 |
 | --- | --- | --- |
 | `Bits` / `Car` / `Peripherals` / `Sensor` | `src/LunaPre/runtime.py` 的 `_build_sim_backend` / `_build_iceloong_backend` | 技能、策略、面板 |
@@ -182,5 +186,6 @@ node --test web/control_panel/tests/*.mjs
 | 分层理由与本分支改动 | `Software/README.md` §1 |
 | 门禁实现（层表、白名单、Tarjan SCC） | `Software/src/tests/test_architecture_layers.py` |
 | 新架构迁移背景 | `Software/docs/releases/v9.0.0-rc.1.md`、`-usage.md` |
+| 托管运行时/速度/追踪新增边界 | `Software/docs/MANAGED_RUNTIME.md`、`SPEED_PROFILE.md`、`STRATEGY_TRACE.md` |
 
 继续阅读：[目录地图](directory-map.md) · [测试与验收](testing.md) · [策略与运行时](modules/strategy.md) · [调试与排障](debugging.md)

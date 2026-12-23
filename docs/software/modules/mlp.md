@@ -1,195 +1,159 @@
-# MLP 高层策略
+# MLP 连续策略（合同 5.3.0）
 
-MLP 高层策略位于五层架构的 **3.Decision** 层：它只从 `WorldState` 读世界、只向 **4.Skills** 输出中层动作，不直接碰驱动、串口或相机。当前 Software 工作树里的实现是 **纯 NumPy 推理的帧堆叠 ResMLP**（合同 `4.1.0`），训练侧与真车共用同一份观测/动作契约；`src/mlp/` 与 `src/MLPStrategy.py` 是它的全部代码边界。
+> 本页按本地 `Software` 的 `src/mlp/README.md`、`src/mlp/contracts.py`、`inference.py`、`controller.py`、`skill_executor.py` 与 `src/MLPStrategy.py` 重写（实核提交 `2c50e45`，2026-12-21）。
+> **当前主线的 MLP 已不是旧的“4 模式 + 4 个高层技能”。** 它是 5.3.0 的**连续中层策略**：输入当前与五个历史观测，直接输出机体系前后/左平移、航向修正、近球辅助和盘球/踢球请求；全链路仍受原有导航、裁判和速度护栏约束。
 
-!!! note "本页口径"
-    本页数字以 `src/mlp/contracts.py` 的 `CONTRACT_VERSION = "4.1.0"` 为准。`Software/README.md` §5 仍在描述合同 `3.1.0`（48+16 维观测、8 个技能、6 维连续参数、GRU 与 `RuleFallbackPolicy`），与当前源码不一致，差异集中列在文末「版本口径差异」。
+!!! warning "以代码合同为准，旧页和旧 README 已过时"
+    旧 Wiki 写的 4.1.0（64 维 / 4 模式）、`HighLevelSkillExecutor`、`RuleFallbackPolicy` 都是历史实现。当前 `contracts.py` 是 `CONTRACT_VERSION = "5.3.0"`；`src/mlp/README.md` 配套的是 **VNext 5.3**，拒绝 5.2 及更早权重，禁止改元数据复用。仓库**不附带**可上场的训练模型，缺权重时 `MLPStrategy.py` 直接报错退出，没有规则兜底。`Software/README.md` 个别旧段仍写 5.0.0，差异以源码合同和 `src/mlp/README.md` 为准。
 
 ## 在五层架构中的位置
 
 | 项目 | 内容 |
-| --- | --- |
-| 所属层 | `3.Decision`（`src/tests/test_architecture_layers.py` 的 `PACKAGE_LAYERS["mlp"]`） |
-| 入口文件 | `src/MLPStrategy.py` |
-| 世界观测 | `UnitedPosition.GetWorldState()` → `LunaPre.world_state.WorldState`（含 `robot_vel`、`ball.robot_vel_cm_s` / `ball.field_vel_cm_s`） |
-| 动作出口 | `HighLevelSkillExecutor` → `SkillAssembly` 的 `navigation` / `lockball` / `turn_to_with_ball` / `shooting` / `pure_vision` |
-| 禁止依赖 | 5.Actuation、底盘驱动、相机、串口；分层门禁会静态扫描（含函数内延迟导入） |
+|---|---|
+| 层 | `3.Decision`；`mlp/` 与 `MLPStrategy.py` |
+| 世界输入 | `UnitedPosition.GetWorldState()` → 只读 `WorldState`；队友信息经 `mlp.team_link.team_world` 合并 |
+| 输出 | `ContinuousExecutor` 通过受保护的 `chassis`、`peripheral`、`navigation` 接口执行；不直接碰驱动、串口或相机 |
+| 模型加载 | `load_npz_policy` / `NumpyMLPPolicy`，只用 NumPy 前向 |
+| 状态入口 | `PolicyController` 维护显式记忆、历史时间槽、动作截止时间与安全复位 |
 
-`mlp` 包对外只暴露契约、特征、推理、记忆、执行器与队友链路六块，`__init__.py` 的 `__all__` 就是公开 API。策略入口不反向 import `runtime`，队友帧的收发由 `mlp.team_link` 通过入口传入的 `comm` 完成。
+`PolicyController` 对训练侧与车端是同一接口；`MLPStrategy.py` 在每拍 `run_strategy_tick` 内调用，并在 `finally` 做安全停机。纯视觉模式在策略入口直接停机：当前 5.3.0 只支持有有效位姿的运行方式。
 
-## 观测与动作契约
+## 契约常量与张量形状
 
-契约常量全部集中在 `contracts.py`，训练仓库与车端必须逐字段一致：
+`contracts.py` 是唯一合同；`inference.SHAPES` 是导出/加载张量形状的权威。当前值：
 
 | 常量 | 值 | 含义 |
-| --- | --- | --- |
-| `CONTRACT_VERSION` | `4.1.0` | 观测/动作契约版本，加载 `.npz` 时强校验 |
-| `CONTROL_PERIOD_MS` | `20` | 控制周期（50 Hz） |
-| `DECISION_PERIOD_TICKS` | `2` | 每 2 拍决策一次，即 40 ms / 25 Hz；其余拍重复上次动作 |
-| `BASE_FEATURE_DIM` | `50` | 当前 `WorldState` 瞬时特征 |
-| `MEMORY_FEATURE_DIM` | `14` | 显式情景记忆特征 |
-| `FEATURE_DIM` | `64` | `50 + 14` |
-| `NUM_MODES` | `4` | 中层动作模式数 |
-| `CONT_ACTION_DIM` | `4` | `[vx_norm, vy_norm, yaw_sin, yaw_cos]` |
-| `FREE_DRIVE_MAX_MPS` | `2.5` | `FREE_DRIVE` 平移合速度上限（实际还受轮速上限与禁区分量护栏约束） |
+|---|---:|---|
+| `CONTRACT_VERSION` | `5.3.0` | 加载 `.npz` 时强校验 |
+| `CONTROL_PERIOD_MS` | `20` | 控制拍 20 ms |
+| `DECISION_PERIOD_MS` | `40` | 按 40 ms 绝对截止时间决策；逾期只执行一次，不补跑漏掉的决策 |
+| `ACTION_TTL_S` | `0.100` | 动作有效期，超时停车 |
+| `FEATURE_DIM` | `108` | 当前观测 `float32[108]` |
+| `HISTORY_DIM` | `114` | 每个历史槽 `float32[114]` = 108 维观测 + 6 维时间/位姿元数据 |
+| `LAGS_MS` | `(60, 140, 300, 600, 1000)` | 五个历史槽的目标滞后；`SLACK_MS=(50,60,80,120,150)` |
+| `FRAME_DIM` | `125` | 实体池化后的当前帧 |
+| `ENTITY_WIDTH` / `TEMPORAL_WIDTH` | `16` / `48` | 每个匿名底盘编码宽度 / 每个历史槽时序编码宽度 |
+| `MAX_SPEED_MPS` | `2.5` | 机体系平移速度上限（还受轮速/护栏约束） |
+| `HEADING_RANGE_DEG` | `60.0` | 决策目标相对当前航向最大偏移 |
+| `CONT_ACTION_DIM` | `4` | 四个连续动作字段；另有盘球/踢球两个二值请求 |
+| `ACTION_NAMES` | `forward`, `left`, `heading_delta`, `capture_assist`, `dribble`, `shoot` | 六维动作与 `bool[6]` action mask 的顺序 |
 
-动作由四个头组成，每个头只在对应模式下参与损失与执行：
+模型包元数据还固定 `architecture="vision_set16_mean_max_count_time64x48_res128x2"`、特征名顺序、`observation_revision="vision_team16_v1"`、归一化口径和 `schema_sha256`。训练、导出和部署任何一侧改字段都必须升合同并重新校验。
 
-| 头 | 维度 | 含义 | 被哪些模式读取 |
-| --- | --- | --- | --- |
-| `mode` | 4 | `FREE_DRIVE` / `SEAT_BALL` / `ORBIT_AIM` / `STOP` | 全部 |
-| `cont` | 4 | `cont[0:2]` 规范系平移速度（乘 2.5 m/s，合模长 ≤ 1）；`cont[2:4]` 目标朝向 `(sin, cos)` | `FREE_DRIVE`、`ORBIT_AIM` |
-| `dribble` | 2 | 关 / 盘球（执行器固定 `0.45` 功率） | `FREE_DRIVE`、`STOP` |
-| `shoot` | 2 | 不踢 / 允许出脚 | `FREE_DRIVE`、`ORBIT_AIM` |
+## 108 维当前观测 + 5 帧记忆
 
-动作在**规范系**表达：永远以 `+x` 为进攻方向，执行器按 `ws.attack_direction` 翻转。`decode_action_vector()` 会把连续参数裁剪到 `[-1, 1]`、平移向量缩放到模长 1、朝向归一化为单位向量；非法输入直接抛 `ValueError`。
+`features.py` 的 `FEATURE_NAMES` 是唯一权威顺序。当前 108 维分组：
 
-!!! tip "为什么每 2 拍才决策一次"
-    网络在 25 Hz 输出中层动作，但执行器、安全门与伺服仍是每拍（50 Hz）闭环。这样既保留底层响应速度，又把网络推理成本压到树莓派 5 可接受的范围。
+| 下标 | 组 | 维度 | 主要内容 |
+|---|---|---:|---|
+| 0–11 | 自身 | 12 | 场地位置、朝向 sin/cos、速度、角速度、位姿有效/速度有效/视觉位姿/位姿死区/位姿年龄 |
+| 12–23 | 球 | 12 | 机体球位/速度、可见、有效、速度有效、球龄、置信度、持球、坐稳、出现率 |
+| 24–35 | 双门 | 12 | 敌门/己门相对位置、有效位、年龄、置信度 |
+| 36–51 | 三个底盘 + 队友距离 | 16 | 匿名底盘机体位置、有效位和与独立队友报告位置的距离；不是固定身份槽 |
+| 52–67 | 队友 | 16 | 队友位置/速度、在线、位姿有效、包龄、是否要球/追球/射门/顶牛及持球能力 |
+| 68–75 | 视觉边线 | 8 | 前/左/后/右墙距与有效位 |
+| 76–95 | 上一周期反馈/保护 | 20 | 许可、护栏法向与比例、clipped/rejected/override/assisted、踢球接受、错误、持球/卡死/踢球年龄、能力、位姿健康、决策间隔等 |
+| 96–107 | ESP32 队友扩展 | 12 | 相对朝向 cos/sin/有效、共享球速度/有效/饱和、队友盘球能力、要球/传球/扑救/解围 |
 
-## 64 维观测的构成
+坐标永远是 **进攻 `+x`、机体前 `x` 左 `y`**。位置除半场轴长或全场对角，速度除 3 m/s、球速除 8 m/s、角速度除 10 rad/s，事件时长除 2 s，决策间隔除 0.2 s；所有输入限制在 ±1，**训练侧不得额外加旧均值方差标准化**。`FEATURE_NAMES` 的第 96–107 项与旧 README 的低编号排版不同，以当前源码为准。
 
-`features.py` 的 `FEATURE_NAMES` 是唯一权威顺序，`encode_observation()` 按它填向量，所有位置按进攻方向镜像到「永远向 `+x` 进攻」的规范系：
+### 匿名底盘池化与历史对齐
 
-| 下标 | 组 | 维度 | 说明 |
-| --- | --- | --- | --- |
-| 0–8 | 自身位姿与速度 | 9 | `pose_valid` / `pose_is_vision` / `pose_dead`、场地 x/y、`cos/sin yaw`、自身 vx/vy |
-| 9–19 | 球观测与动态 | 11 | 可见、持球、机体系球位与距离/方位、场地球位、球速 |
-| 20–25 | 球门观测 | 6 | 敌门/己门可见性、方位、距离 |
-| 26–31 | 最近 2 个对手 | 6 | 机体系位置与有效位 |
-| 32–37 | 队友状态 | 6 | 在线、场地位置、是否持球/追球、距离 |
-| 38–42 | 视觉边线 | 5 | 前/左/后/右四向墙距有效性与数值 |
-| 43–44 | 控制上下文 | 2 | `can_move`、`role_is_attack` |
-| 45–49 | 队友看到的球与意图 | 5 | 队友球位、`SHOOTING` / `PINNED_PRESS` 意图位 |
-| 50–63 | 显式情景记忆 | 14 | 丢球记忆、出现率、敌门记忆、持球/卡死/射门冷却 |
+- 当前最多取三个底盘。每个实体由 9 维输入经 `9 → 24 → 16` 的 SiLU 网络编码；对有效实体取均值、逐维最大值和有效计数/3，空集全零。旧 36–51 的固定排序槽不再直接拼接；`FRAME_DIM = 108 − 16 + 2×16 + 1 = 125`。底盘按距离再按机体 x、y 排序取前三，**跨帧序号不是身份**，对手与队友可能重叠。
+- 每个历史槽目标为 60/140/300/600/1000 ms，选取不晚于目标且落在 slack 内的独立控制帧，不重复造帧。五槽按时间顺序保留在 `float32[5,114]`；不足的槽全零。
+- 历史位置已对齐当前机体，保留原拍年龄/有效位/位移与相对转角 `sin_rotation`/`cos_rotation`。每槽 `FRAME_DIM + 6 = 131` 经过 `131→64→48` 的时序编码；五个 48 维结果与当前 125 维帧拼接成 365 维输入。
+- 球预测与实测由可见性、球龄区分；显式场地速度最多外推 200 ms。输入只来自 `WorldState` 和已注入的队友链路，检测不到的机器人不会被补全。旧全局特征中的身份、排序、固定槽等已移除。
+- 缺少可信采集时钟的数据年龄置 1；缺少可信来源的置信度、视觉健康、障碍和队友速度等置零。球龄是距上次可见快照的时间；队友球用包龄。不要把它们解释成相机曝光时刻。
 
-14 维记忆字段直接来自 `MemorySnapshot`：球是否记得、末次机体系/场地球位、球龄、1 秒出现率、敌门方位与年龄、持球时长、卡死时长、距上次射门时间。所有值都做归一化或裁剪，网络不做额外预处理——`obs_mean` / `obs_std` 随 `.npz` 一起下发，**每帧单独归一化**后再拼接。
+## 连续动作怎么被解释
 
-!!! warning "不要把网络自己的输出喂回观测"
-    合同 `4.1.0` 明确删除了「上一拍动作、模式驻留/切换」这类记忆。原因写在 `README.md`：专家标签几乎等于上一拍动作，网络会学成「照抄上一拍」，闭环里一次偏快就会一直偏快（VNext 冒烟 3 实测）。运动历史由帧堆叠与自身速度特征提供。
+`PolicyAction` 的六个字段由 `NumpyMLPPolicy.predict` 从 6 维输出解码；`masked(mask)` 把不允许的字段清零/置否。推理全程 NumPy `float32`，不依赖 torch。
 
-帧堆叠由 `FrameStackBuffer` 完成：`history_len = 4`，旧→新拼接，放行重置后的第一帧会填满 4 份。当前实现**没有 GRU**；`mlp/README.md` 原文即「没有 GRU」。
+| 字段 | 网络输出 | 执行解释 |
+|---|---|---|
+| `forward`, `left` | 前/左两块经 tanh 后裁剪 | 合模长超过 1 时按 1 归一，再乘 `MAX_SPEED_MPS=2.5` m/s；实际下发还经轮速上限、斜率、导航护栏 |
+| `heading_delta` | tanh，∈[-1,1] | 动作开始时把目标航向设为 `当前 yaw + 60° × heading_delta`；执行端每拍按 3×角误差（限 ±180 °/s）闭环跟踪，不是每次直接下发开环角速度 |
+| `capture_assist` | `(tanh+1)/2`，∈[0,1] | 仅近球且 mask 允许时启用，按球横向偏差给出最多 ±0.2 m/s 的修正；随后仍一起归一化/进护栏，不能绕过安全限制 |
+| `dribble` | logit >0 为真 | 需 `dribbler` 能力与 mask；执行器用固定 `0.45` 功率请求盘球；不允许时报告 rejected |
+| `shoot` | logit >0 为真 | 仅当面向对方半场 ±80°、执行器有射门能力且 `memory.ball_seated` 时才允许；一次决策最多出脚一次，最小间隔 0.20 s，后续保持拍不重射 |
 
-## 网络结构与推理
+`ContinuousExecutor.mask(ws, memory)` 当前返回 `bool[6]`：前三项/盘球看运动许可、位姿、有盘球器；辅助看近球；射门看向上、球已坐稳和射门能力。其中 **hold 动作**的保持拍（`action=None`）只重复执行已接受的上一动作，直到 100 ms 到期；动作掩码/投影后的结果不会回算成训练时请求概率。
 
-`.npz` 权重包与训练侧 `Actor` 同构，推理全程只用 `numpy`：
+### 每拍顺序与失效保护
 
-```text
-x_t = (obs_t - mean) / std                       # 每帧归一化
-X   = FrameStackBuffer(4).push(x_t)              # 旧 -> 新拼接
-h   = W_in @ X + b_in                            # 输入层
-h   = h + W2 @ SiLU(W1 @ LN(h) + b1) + b2        # num_blocks 个预归一化残差块
-h   = LN_out(h)                                  # 输出 LayerNorm
-mode_logits / tanh(cont) / dribble_logits / shoot_logits = 各头线性层
+`MLPStrategy.step()` 的顺序是：取 `team_world` → `controller.observe(ws, now)` → 到期才调用 `policy.predict(packet["current"], packet["history"])` → `controller.act(action)` → 发送队友状态 → `trace.observe("mlp", ...)`。训练/复用控制器的最小骨架与 `src/mlp/README.md` 相同：
+
+```python
+packet = controller.observe(ws, now=simulation_time, placement=referee_repositioned)
+action = None
+if packet is not None:
+    action = policy.predict(packet["current"], packet["history"])  # 训练时用同合同随机采样并保存 mask
+report = controller.act(action)
 ```
 
-| 环节 | 实现位置 | 行为 |
-| --- | --- | --- |
-| 加载与校验 | `inference.py: load_npz_policy` | 校验 `contract_version`、`feature_dim`、`architecture="frame_stack_resmlp"`；不符直接抛错 |
-| 推理 | `inference.py: NumpyMLPPolicy.forward_raw` | `tanh` 连续头、`argmax` 离散头，确定性输出 |
-| 导出 | `inference.py: save_npz_policy` | 写 `meta_json`、输入/输出层、残差块、四个头与归一化参数 |
-| 结构对齐 | `src/tests/test_mlp_high_level.py` | 用 PyTorch 前向对照，最大差要求 < 1e-4（无 `torch` 时该用例 `importorskip` 跳过） |
+`observe` 和 `act` **每个控制拍必须成对调用**；`act` 后还会在保持拍执行已投影动作。被拒绝、停机、保持期间也要调用 `act`。每局重置、重新放行、换边、定位无效、时钟倒退、间隔超过 200 ms、位姿跳变（15 cm 或 30° 加随时间余量）和 `placement` 都会隔离历史并复位；不要用墙钟训练耗时当仿真动作时长。
 
-## 动作执行与安全门
+| 情形 | 行为 / `ExecutionReport.branch` |
+|---|---|
+| `not ws.can_move` | 停车 + 关盘球，`no_permission` |
+| 位姿无效/过期 | 停车 + 关盘球，`invalid_pose` |
+| 导航禁区接管 (`RestrictedArea()` 为假) | 交给原导航，`restricted_recovery`，不发神经网络动作 |
+| 动作已过 100 ms 有效期 | 复位并 `expired` |
+| 缺动作/错拍（due 与 `action is not None` 不一致） | 复位并 `missing_or_unscheduled_action` |
+| 底盘拒绝速度请求 | `chassis_denied` |
+| 纯视觉模式 | 策略入口复位并 `pure_vision_unsupported` |
 
-`HighLevelSkillExecutor.execute()` 在每一拍先过三道安全门，再按模式派遣：
+`ExecutionReport` 的 `request` 是 mask 后请求，`projected` 是送底盘的机体系 `(m/s,m/s,deg/s)`，`applied` 是速度护栏输出（未知则 `None`），**`applied` 不是实测轮速，`kicked` 只表示接口接受请求**。`ContinuousExecutor.stop()` 同时通过 `chassis.stop()` 与 `Dribble(False)` 做安全停机。单拍内超时检查不是硬件看门狗。
 
-| 安全门 | 条件 | 行为 |
-| --- | --- | --- |
-| 裁判门 | `not ws.can_move` | `chassis.stop()` + 关盘球，返回 `no_permission` |
-| 禁区门 | 位姿有效时每拍调用 `navigation.RestrictedArea()` | 该调用本身会执行主动脱困；返回 `False`（恢复中/定位无效）时本拍返回 `restricted_recovery`，不执行模型动作 |
-| 位姿门 | 位姿无效/过期或 `PureVisionMode` | 除 `STOP` 外全部走 `pure_vision` 链路 |
+## ESP32 协作（Vision MLP 5.3）
 
-| 模式 | 执行体 | 关键约束 |
-| --- | --- | --- |
-| `FREE_DRIVE` | 只发 `chassis.RobotMoveVector` | `wz = clip(3 × 朝向误差, ±180 °/s)`；禁区/边界由底盘速度护栏 `constrain_robot_velocity` 只限法向分量 |
-| `SEAT_BALL` | `LockBallSlip` | 直线吃球路径落进保护带时，先绕到可吃且最朝对方门的方向，再直线吃球 |
-| `ORBIT_AIM` | `lsh_attack.LshAttack.orbit_aim_step` | 粗转/细瞄、绕球、空间不足时的卷/角处理、持球超时出脚；`shoot` 时按 `ORBIT_KICK_LEAD_S` 提前出脚（容差 2.5°） |
-| `STOP` | 停车 + 可选盘球 | 仍受裁判门与禁区门约束 |
+实车沿用配对 LINK，SIM 由 `Communication.for_strategy` 绑定同一收发对象。每拍先合并 `team_world`，再 `observe`，`act` 后 `send_team_status`：
 
-`FREE_DRIVE` 出脚条件：`shoot` 为真、球已坐稳或在嘴前、且车头朝对方半场 ±80° 内（`KICK_FACING_COS`）。出脚最小间隔 `0.20 s`。执行报告 `ExecutionReport(branch, kicked, commanded_motion)` 会回灌给记忆，用于射门冷却与卡死判定。
+- 发送 16 字节扩展帧，附场地球 xy（cm）、速度（每档 2 cm/s）和意图；10 字节头 reserve 低七位是 128 档朝向，高位是**盘球能力**（不等于持球）。
+- 当前帧 52–67 的队友位置最多保留 300 ms；共享球和新增状态只在 150 ms 内使用（`TACTICAL_TTL_S`）。年龄取本机接收与内容变化年龄的较大值；无源时间戳/序号时不能识别所有迟到包，旧历史只保留当时观测和包龄。
+- 新增输入 96–107：队友相对朝向 cos/sin/有效、共享球速度/有效/饱和、队友盘球能力、要球/传球/扑救/解围意图。射门和顶牛沿用 62/63。
+- 要球/传球走几何线索：距离 25–100 cm、朝向持球者的误差 ≤20°、中间 12 cm 半宽走廊无障碍才可要球；持球者收到有效要球、对准 ≤10°、通道无阻且执行器接受踢球才报传球，否则报射门。事件只广播保留 80 ms，护栏接管或复位会清空，不重复触发外设。
+- **没有自动分配角色，也不保证接球成功。** 队友报告不能写进本机视觉、持球或踢球许可；扑救/解围只解码。身份不确定时不要从输入猜“这是对手还是队友”。
 
-队友意图不占动作头，由持球与模式派生（`team_link.derive_intent`）：
+## 模型加载、预检与部署
 
-| 状态 | 意图字节 |
-| --- | --- |
-| 持球且顶牛（`attack.pressed`） | `PINNED_PRESS` |
-| 持球且 `ORBIT_AIM` | `SHOOTING` |
-| 其他 | 无意图 |
+| 环节 | 当前事实 |
+|---|---|
+| 权重默认路径 | `src/ReasonData/data/mlp_policy.npz`（仓库不附带真实权重） |
+| 覆盖路径 | 环境变量 `XEL_MLP_MODEL` |
+| 加载校验 | `load_npz_policy` 强校验合同版本、`feature_dim`、结构、权重形状/类型、有限值与元数据；不匹配就抛错，不启动 |
+| 导出 | 训练侧按 `inference.SHAPES` 通过 `save_npz_policy(path, weights)` 写入 CPU float32 数组；`head.weight`/`head.bias` 按六动作顺序合并，训练专用 logit std、Critic 等不导出 |
+| 托管启动 | `xel-run MLPStrategy.py` 会在 import `LunaPre` 前做 `STRATEGY_PREFLIGHT = "mlp-policy"` 只读预检：存在性、压缩包、5.3.0/schema、形状类型、有限值、checksum；失败保留旧策略授权与运行状态 |
+| 无模型/异常 | `MLPStrategy.py` 无规则回退，缺权重直接失败；备用方式是单独运行 `Lsh-Macau.py`（不能同时抢串口） |
 
-## 情景记忆 `EpisodicMemory`
+预检不是运行时初始化保证：未被覆盖的错误仍可能发生在旧策略已被替换之后。默认路径与预检流程来自 `MLPStrategy.py` 和 `src/tools/run_strategy.py`，详见[托管运行时](../managed-runtime.md)。训练主进程只应独立读取合同；完整包和实车 worker 在 Software 内，训练参数/规模以训练仓库（VNext）文档为准，本页不编造。
 
-第一层记忆是**零参数、训练与车端完全相同的确定性状态机**，每拍 `update(ws, kicked=…, commanded_motion=…)` 返回冻结的 `MemorySnapshot`：
+## 观测/动作输出与追踪
 
-| 记忆项 | 规则（源码常量） |
-| --- | --- |
-| 球丢失外推 | 末次读数保留 `3.0 s`；丢失后 `0.5 s` 内按末速度阻尼线性外推（`damp = 1 - 0.5 × age/0.5`） |
-| 球出现率 | 1 秒窗口指数平滑，权重 `dt / 1.0` |
-| 敌门记忆 | 按位姿方位区分敌门，缓存机体系方位 `2.0 s`；不看颜色 |
-| 持球判定 | 嘴前窗口 `0 < x ≤ CatchVal + 0.7 cm`、`|y - catch_y| ≤ 3.5 cm`；已持球放宽到 `+2.4 cm`；连续 `0.1 s` 确认；踢完 `1.0 s` 或球离开嘴前才重新武装 |
-| 卡死/顶牛 | 下发了运动且 `can_move`，但位姿位移不足 `3.0 cm` 就累计，上限 `10 s` |
-| 射门冷却 | `time_since_kick_s` 上限 `1.5 s`，供特征与出脚判断使用 |
+每拍 `trace.observe("mlp", [branch, kicked, projected, applied, clipped, rejected, age_s])` 写入[策略运行档案](../strategy-trace.md)。这能回答「哪个动作被 clip / reject、是否发到后端、动作保持了多久」；它**不是**实测物理速度或进球证据。配合 `strategy_trace.decision`/`because` 可按需加业务判断事件；原生函数时间线只证明调用过，不能自动证明网络语义。
 
-放行边沿（`ws.can_move` 从假变真）会同时做四件事：`memory.reset()`、`executor.reset()`、`policy.reset_memory()`、记录开球朝向。这保证上一回合的球记忆和帧栈不会污染新回合。
+## 验证与限制
 
-!!! note "关于「技能驻留」与「持球断帧桥接」"
-    旧版 README 描述的记忆里有「技能切换驻留」和「持球断帧桥接」。当前 `memory.py` 的 4.1.0 实现里既没有技能驻留字段，也没有用历史球位桥接持球判定；持球只认当前嘴前窗口，短时丢失只做外推。需要站方对照旧版本文档复核这一差异。
+复现命令（在 `Software` 仓库根，隔离 SIM 环境）：
 
-## 训练、导出与上机
+```bash
+ROBOCUPX_BITS=SIM PYTHONPATH=src python -m pytest -q \
+  src/tests/test_mlp_high_level.py \
+  src/tests/test_mlp_team_link.py \
+  src/tests/test_mlp_preflight.py \
+  src/tests/test_architecture_layers.py
+```
 
-训练与导出的主流程不在 Software 仓库：`.npz` 由训练侧（VNext / 训练仓库的 `training/rlpd.py::Actor`）导出，Software 只负责加载与执行。可确认的接入事实：
-
-| 环节 | 事实 |
-| --- | --- |
-| 权重默认路径 | `<repo>/src/ReasonData/data/mlp_policy.npz`（当前仓库未提交权重文件，需自行放入） |
-| 环境变量 | `XEL_MLP_MODEL=/path/to/model.npz` 覆盖默认路径 |
-| 加载失败 | 文件缺失、版本不符、结构不符都直接抛异常，策略**不启动** |
-| 回退策略 | 源码中没有 `RuleFallbackPolicy`；备用方案是单独运行 `Lsh-Macau.py` |
-| 运行入口 | `cd src && python MLPStrategy.py`（需先激活项目 venv） |
-
-!!! warning "没有规则兜底"
-    `README.md` §5 说「未提供权重时自动回退至 `RuleFallbackPolicy`」，但当前 `src/mlp/` 与 `MLPStrategy.py` 中不存在该类，加载失败就是启动失败。赛前必须确认目标机上权重文件存在且合同版本一致，否则上层看到的只是「策略没起来」。
-
-上机时 `MLPStrategy.step()` 的每拍顺序固定：读 `WorldState` → 更新记忆 → 派生并发送队友帧 → 决策拍编码观测并调用 `policy.predict()` → `executor.execute()` → 写 `trace.observe("mlp", [...])`。`trace` 只记录模式、分支、是否踢球、球龄和卡死时长五个量，便于在策略运行档案里按拍对账。
-
-训练数据来自 Unity 模拟器这一说法，本页只能追溯到团队日志：`2026-09-07` 技术总览里的课程学习 / PPO 一节描述了 Unity 模拟器上的训练环境，而 `mlp/README.md` 只写「VNext 训练侧」。**具体训练命令、数据规模和奖励定义请以训练仓库文档为准，本页不展开。**
-
-## 验证
-
-`README.md` §5 记录的回归集合（提交时结果，重跑以本机为准）：
-
-| 测试 | 覆盖 |
-| --- | --- |
-| `src/tests/test_mlp_high_level.py` | 契约常量、特征维度、记忆状态机、执行器安全门、`.npz` 存取与 PyTorch 前向对齐 |
-| `src/tests/test_mlp_team_link.py` | 队友帧收发与意图派生 |
-| `src/tests/test_architecture_layers.py` | `mlp` 的层级归属与依赖方向 |
-| `src/tests/test_skills_layer.py` | 技能契约；`-k "not fresh_interpreter"` 时 24 passed |
-
-README §5 给出的合计结果是 `128 passed, 2 skipped`（含架构、WorldState、纯视觉、Lsh-Macau 等文件），单独技能层 `24 passed, 1 deselected`。这些数字来自该分支提交时的记录，**本页没有在本机重跑**；复现命令见「测试与验收」。
-
-## 版本口径差异与待验证
-
-| 项目 | `README.md` §5（合同 3.1.0） | 当前源码（合同 4.1.0） |
-| --- | --- | --- |
-| 观测维度 | 64 维 = 48 瞬时 + 16 情景记忆 | 64 维 = 50 瞬时 + 14 情景记忆 |
-| 动作空间 | 8 个高层离散技能 | 4 个模式（`FREE_DRIVE` / `SEAT_BALL` / `ORBIT_AIM` / `STOP`） |
-| 连续参数 | 6 维归一化参数 | 4 维（平移 2 + 朝向 2） |
-| 隐状态 | GRU 或 FrameStack | 只有 `FrameStackBuffer(4)`，无 GRU |
-| 模型缺失 | 回退 `RuleFallbackPolicy` | 抛错、不启动 |
-| 决策周期 | 未写 | 20 ms 控制、40 ms 决策 |
-
-另外两条容易混读的边界：
-
-- `docs/team/software_mlp_dm2325_architecture_2026.md` 描述的是 2026-07 的 MLP V2（49 维 `FeatureSpec`、30 ms 控制周期），不是当前合同。
-- `v9.0.0-rc.1` 架构预发布来自 `refactor/pi5-jetson-architecture` 分支，其 CHANGELOG 写明移除了 `src/mlp/` 与 `MLPStrategy.py`；当前工作树包含 `src/mlp/`，不要把两条分支的结论互相套用。
-
-**待验证**：训练侧导出脚本与 `save_npz_policy` 的字段是否逐项对齐、真机上 25 Hz 决策的实际耗时与内存占用。这些需要在训练仓库/目标机上复核，不能从本仓库单测推出。
+- 现有测试覆盖合同维度/元数据、特征编码、时间槽、控制器到期与复位、执行器 mask/安全门/报告、团队链路年龄门控与传球意图、`.npz` 校验/前向（有 torch 时与参考计算对照）和托管预检；高维测试使用随机权重与模拟执行器。
+- **这些测试不证明比赛能力。** 仓库没有可上场的训练模型；上线前必须使用配套 VNext 5.3 完成真实样本回放、完整控制链验证和 Pi 5 / Jetson 共载实测。README 明确说当前没有实机验收结论，不能在对外材料中把随机权重回归写成模型效果。
+- 5.2 及更早模型被 5.3.0 拒绝；不要只改 `meta_json` 的版本号复用。回滚组合见 `src/mlp/README.md`（Software `46f2bfe`、VNext `93c21e1` 及对应配置/权重），本页不将该历史组合当作当前默认。
+- 5.2/5.3 阶段的主要变化包括匿名三底盘的时间对齐、ESP32 队友观测的年龄门控和确认传球信号，以及输出动作的完整 mask/保持拍重验；旧 4 模式执行器/记忆页面不再适用。
 
 ## 延伸阅读
 
-- [架构总览](../architecture.md)：五层 DAG 与组合根。
-- [策略与运行时](strategy.md)：`Lsh-Macau` 与 MLP 的关系、运行时装配。
-- [技能层](skills.md)：`HighLevelSkillExecutor` 调用的 `SkillAssembly` 接口。
-- [调试与排障](../debugging.md)：怎么用策略运行档案查「模式选错/动作没执行」。
-- [测试与验收](../testing.md)：MLP 相关测试的完整命令。
-- 团队日志：[2026-09 技术大更新总览](../../team/log/2026-09-07_主要技术大更新总览.md)（训练环境与架构边界背景）。
+- [架构总览](../architecture.md)：五层依赖边界与组合根。
+- [策略与运行时](strategy.md)：`Lsh-Macau` 与策略入口。
+- [托管运行时](../managed-runtime.md)：`xel-run` 与 MLP 预检。
+- [策略追踪与函数时间线](../strategy-trace.md)：看 `trace.observe("mlp", ...)`、函数调用和每拍报告。
+- [控制面板](panels.md)、[上下位机通信](communication.md)、[速度曲线与速度参数](../speed-profile.md)。
+- 原始文档：`Software/src/mlp/README.md`、`Software/src/mlp/contracts.py`、`Software/docs/MANAGED_RUNTIME.md`。

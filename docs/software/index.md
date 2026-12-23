@@ -1,190 +1,134 @@
 # Software 总览
 
-> `Software` 是 Xelerators 的**现场运行时 + 策略主仓库**：一台机器人在比赛现场从串口/相机取数、定位、控制、技能调用、策略决策到面板复盘的整条链路都在这里。
-> 本页只回答“这个仓库管什么、当前分支改了什么、实测到什么程度、该从哪读起”；模块级细节见各模块页。
+> 本页是 **2026-12-21 本地 `Software` main（`2c50e45`）** 的公开摘要；上一版页面主要反映 12 月初的 Pi 5 分支。当前主线已经推进到**函数级策略追踪、常驻托管服务、速度曲线/诊断、连续 MLP 5.3**。涉及具体常量、协议或行为时，以仓库源码和实测记录为准。
+
+`Software` 是 Xelerators 的**现场运行时 + 策略主仓库**：从串口/相机取数、定位、冻结世界状态、决策、技能执行到面板复盘都在这里闭环。
+
+## 先看这四项新能力
+
+| 能力 | 解决的问题 | 入口 |
+|---|---|---|
+| **策略追踪与函数时间线** | 左边看机器人/球怎么走，右边按函数调用区间定位；点轨迹跳到对应函数，选函数跳回对应走线 | [策略追踪与函数时间线](strategy-trace.md) |
+| **托管运行时** | 串口、四路视觉和面板作为三项用户服务常驻；`xel-run` 预检并登记策略，新策略抢占旧控制权 | [托管运行时](managed-runtime.md) |
+| **速度曲线与速度参数** | 区分请求、导航约束、下发轮速、实测速度；面板可预览/应用速度参数并给 token 授权 | [速度曲线与速度参数](speed-profile.md) |
+| **连续 MLP 5.3** | 108 维当前观测 + 五个 114 维历史槽，匿名底盘池化，输出连续机体系运动与盘球/射门请求 | [MLP 连续策略](modules/mlp.md) |
+
+!!! tip "第一次来，只想排一次故障"
+    先读[调试与排障](debugging.md)；要查“这一拍为什么没走/为什么这样走”，直接看[策略追踪](strategy-trace.md)，并确认 `Trace.Native=true` 是否真的生效、`metadata.json` 的 `trace_mode.effective` 是什么。
 
 ## 仓库职责边界
 
-一句话：**Software 决定“机器人在场上怎么踢”**，从 Bits/相机输入到轮速与踢球输出，中间每一层都在本仓库内闭环。
+| 范围 | Software 负责 | 不在本仓库 |
+|---|---|---|
+| 现场运行时 | `src/LunaPre/` 组合根与生命周期、传感器/世界模型、IL 与 SIM 后端 | Unity 物理/裁判模拟器、训练框架 |
+| 技能与策略 | `src/Lsh-Macau.py`、`src/MLPStrategy.py`、`src/skills/`、`src/mlp/` | VNext 训练数据、奖励定义与模型训练 |
+| 视觉 | 四路相机、Hailo/TensorRT 等后端、场地线定位、共享视觉服务、模型导出/校准工具 | 标注数据集生产、硬件电路/Firmware |
+| 通信 | `IceLoongBits` 串口协议、LINK 帧、托管 UART 服务、队友观测 | 下位机固件（`Electronic-Design`） |
+| 调试与面板 | 控制面板、`strategy_trace.py`、`trace_panel.py`、运行档案与离线 dump | 通用前端框架、本站 Wiki 生成器 |
 
-| 范围 | 本仓库负责 | 不负责（在别的仓库） |
-| --- | --- | --- |
-| 现场运行时 | `src/LunaPre/` 组合根、SIM/IL 后端选择、运行时生命周期与安全停机 | Unity 场景、物理与裁判模拟 |
-| 策略与技能 | `src/Lsh-Macau.py`、`src/MLPStrategy.py`、`src/skills/` | 训练框架与策略训练数据生产 |
-| 视觉接入与定位 | `src/vision_utils/` 四路相机、检测/融合、场地线定位、共享视觉服务 | 视觉模型的训练与数据集标注流水线 |
-| 通信 | `src/LunaPre/communication.py`（LINK 编解码/队友链路）、`src/utils/IceLoongBits.py`（IL 串口） | 下位机固件与 LINK 帧的字节实现 |
-| 面板与复盘 | `src/control_panel.py`、`src/trace_panel.py`、`web/control_panel/`、`src/strategy_trace.py` | 站点前端框架本身 |
+相邻仓库与本 Wiki 的“事实来源”分工仍是：字节协议先看 `Electronic-Design`，模拟器先看 `SoccerSimulatorForXels`，训练侧看 VNext；Wiki 只做面向人的摘要并保留复现入口。
 
-与相邻仓库的关系按“事实来源”划分，不要跨仓库猜协议：
+## 当前代码与运行环境
 
-| 相邻仓库 | 关系 |
-| --- | --- |
-| `Electronic-Design` | 下位机固件与 LINK/主板协议的**事实来源**；字节布局、帧长、CRC 以固件源码为准 |
-| `SoccerSimulatorForXels` | Unity 模拟器场景与 `XelUdpBridge` 端口；SIM 模式下 Software 是它的客户端 |
-| `Xelerator-Simulator-VNext` | 训练与仿真验证侧；MLP 策略的 `.npz` 权重由 VNext 训练后导出 |
-| 机械/结构仓库 | 云台、运球器、轮组等结构件；Software 侧只保留 `config/chassis_geometry.json` 等几何描述与运动学推导文档 |
-| 本 Wiki（`SoccerVisonWiki`） | 公开知识沉淀；仓库内 `docs/` 保存审计、发布与评审原始记录 |
-
-本仓库的“非目标”同样重要，不要在这里重复造轮子：
-
-- 不维护 Unity 场景与物理参数（在 `SoccerSimulatorForXels` / `Xelerator-Simulator-VNext`）；
-- 不实现下位机协议字节（在 `Electronic-Design` 固件）；协议改动先改固件，再改上位机；
-- 不做模型训练与数据标注（训练侧仓库），只负责加载推理与上机执行；
-- 不收录机械图纸与加工参数（机械仓库），只保留软件侧几何常量与运动学推导。
-
-!!! tip "第一次读这套文档"
-    按 `快速开始 → 架构总览 → 目录地图` 的顺序读：[快速开始](quickstart.md) 跑通一次，[架构总览](architecture.md) 建立五层心智模型，[目录地图](directory-map.md) 再定位代码。不要一上来逐行读 `Lsh-Macau.py`（约 1800 行）。
-
-## 硬件与分支边界
-
-当前主推实车是 **Raspberry Pi 5（8 GB）+ Hailo-8**，全闭环纯视觉竞赛场景；Jetson 路径保留但只作为兼容边界维护。
-
-| 维度 | 边界 |
-| --- | --- |
-| 主推实车硬件 | Raspberry Pi 5（8 GB）+ Hailo-8（`RoboInfo.Rec="AI"`，Hailo 后端） |
-| 兼容平台 | Jetson Nano / Orin 系列（TensorRT / Tuna 后端，`Rec="TI"`）；`scripts/setup_env_auto.sh` 自动分流两条安装路径 |
-| 后端开关 | `RoboInfo.Bit` 只接受 `SIM` / `IL`；`ROBOCUPX_BITS` 可在运行时覆盖。DM2325、ArisuBits、ROS2/LD07 不在当前主线 |
-| 视觉后端 | `RoboInfo.Rec`：`AI`（Hailo）、`TI`（TensorRT）、`XV`（Unity）、`SY`/`BB`（SIM/色块兜底） |
-| 串口 | IL 走 Bits；Jetson 常见 `/dev/ttyTHS1`，Pi 5 + CH340 常见 `/dev/ttyUSB0`，以现场 udev 与 `Ports.IceLoongPort` 为准 |
-| 场地几何 | `Field.Long`/`Field.Short` 默认 243/182 cm（含墙），白线比赛区约 219×158 cm（`AGENT.md`）；门线与禁区几何在 `src/skills/goal_geometry.py`、`src/LunaPre/field.py` |
-
-| 分支 | 定位 | 关键事实 |
-| --- | --- | --- |
-| `main` | IceLoong（`IL`）+ Unity（`SIM`）主线 | 统一 Bits 位姿；不再安装/探测 ROS2，无原生串口雷达驱动 |
-| `legacy` | 兼容运行时 | 保留 ROS2 `/scan`、LD07/LD06、DM2325 及相关测试与现场工具 |
-| `refactor/pi5-jetson-architecture` | 五层架构预发布线 | `v9.0.0-rc.1`（2026-12-03）从这个分支发布 |
-| `fix/turn-with-ball-pi5` | **当前分支** | 在五层严格 DAG（+ 5.Actuation/组合根）上完成 Pi5+Hailo、纯视觉定位与协议稳健性、MLP 高层技能等现场改造 |
+| 维度 | 当前事实（本地 main `2c50e45`） |
+|---|---|
+| 后端 | `RoboInfo.Bit` 取 `SIM` / `IL`；`ROBOCUPX_BITS` 可在运行时覆盖。ROS2/LD07/LD06 兼容运行时在 `legacy`，main 不安装或探测 ROS2 |
+| 视觉硬件 | 支持 Pi 5（8 GB）+ Hailo-8 的 Hailo 路径，以及 Jetson Orin Nano Super 等的 TensorRT/Tuna 路径；`RoboInfo.Rec` 包括 `AI`、`TI`、`XV`、`SY`、`BB` |
+| 串口 | IL 以 `Ports.IceLoongPort` 为准（如 `/dev/ttyUSB0`、`/dev/ttyTHS1`）；厂商协议已切到较新的 ESKF 状态格式，上位机与固件必须同批切换 |
+| 直接模式 | 仍保留：`python src/Lsh-Macau.py`、`python src/MLPStrategy.py`、`python src/control_panel.py`（SIM 和开发机） |
+| 托管模式 | `xel-uart` + `xel-vision` + `xel-panel` 常驻，`xel-run <策略.py>` 启动/切换策略；默认只读，三层服务不是旧文档能替代说明的 |
+| 旧分支说明 | `fix/turn-with-ball-pi5`、`refactor/pi5-jetson-architecture` 的“当前分支”台词和 1066/1082 测试数字属于历史快照，不再当作 main 当前验收结论；新记录看 `Software/docs/reviews/` |
 
 !!! warning "上位机与固件必须同批切换"
-    当前分支适配的是 `Electronic-Design` 的较新协议（关机清零执行器、`IsESKFReady()`、`GetFreshYaw()`、电池无效哨兵、单槽相机热重开等）。升级或回滚时必须**同时**切换上位机与下位机固件，不能只动一边；命令映射的具体数值以固件与 `CHANGELOG.md` 为准，不在本页硬编码。
+    当前 IL 协议使用新的 `RESET_POSE/GET_POSE` 状态返回，不能再配旧固件；升级/回滚前备份 `src/ReasonData/data/`，并把上下位机一起切换。具体命令号和长度以 `Electronic-Design` 固件及 `Software/CHANGELOG.md` 为准。
 
-## 当前分支的五大改造
+## 架构一眼看懂
 
-当前分支 `fix/turn-with-ball-pi5` 的改动可以压缩成五块（完整描述见 `Software/README.md` 开头）：
+`0.Base → 1.Perception → 2.WorldModel → 3.Decision → 4.Skills → 5.Actuation`，另有 **Composition 组合根**和跨层的运行/调试基础设施。`LunaPre/{__init__,runtime}.py` 在 import 时装配具体对象；`GetWorldState()` 返回只读快照。
 
-| # | 改造 | 做了什么 | 主要落点 |
-| --- | --- | --- | --- |
-| 1 | 五层严格 DAG 融合 | 即 **0.Base → 1.Perception → 2.WorldModel → 3.Decision → 4.Skills** 五层严格 DAG，另加 **5.Actuation** 执行适配层与 **Composition** 组合根（`LunaPre/__init__.py`、`runtime.py`）；消除 `Sensor → runtime` 反向依赖；删除 `BasicFuc.py` 等废弃门面；`LEGACY_EDGES == set()` 零历史例外 | `src/LunaPre/`、`src/skills/`、`src/tests/test_architecture_layers.py` |
-| 2 | 纯视觉定位与协议稳健性 | 纯视觉模式禁止读雷达 `(x, y)`，只以新鲜 IMU 航向 + 球门锚点消歧 180°；丢球防抖、15 cm 滞回分工、前向 ±48° 扫描、`ShootBall(min_interval_s=0.2)` 防连发 | `vision_utils/field_localizer.py`、`LunaPre/sensor.py`、`src/Lsh-Macau.py` |
-| 3 | Pi 5 + Hailo 专属优化 | 核隔离：`control` 进程绑 Core {0,1}，定位子进程绑 Core {2,3}；BLAS/OpenCV 单线程化；4 槽位共享内存；同帧节流；Hailo ROI 局部精炼 | `vision_utils/pi5_runtime.py`、`field_localize_worker.py`、`ArisuIntelligence.py` |
-| 4 | 全套实测验证 | 本地单测、VNext 20 秒 2v2 全拟真、真车 `philia` 全量验收与长稳，数据见下节 | `Software/README.md` §4 |
-| 5 | MLP 高层技能 + 双层记忆 | `src/mlp/` 与 `src/MLPStrategy.py` 位于 3.Decision；从 `WorldState` 取观测，输出高层技能经 `HighLevelSkillExecutor` 调度到技能层 | `src/mlp/`、`src/MLPStrategy.py` |
+| 层 | 主要目录/文件 | 职责 |
+|---|---|---|
+| 0.Base | `ReasonData/config.py`、`utils/coordinates.py`、`LunaPre/{field,state,ball}.py`、`strategy_trace.py` | 配置/日志/坐标、哨兵、几何、运行档案 |
+| 1.Perception | `LunaPre/{sensor,vision_link,referee}.py`、`vision_utils/` | 相机与 Bits 观测、视觉定位、裁判状态 |
+| 2.WorldModel | `LunaPre/{world_state,positions,peer_view}.py`、`skills/{navigation,shooting}.py` | 冻结世界快照；导航/射门等技能提供安全计算 |
+| 3.Decision | `Lsh-Macau.py`、`MLPStrategy.py`、`mlp/` | 读 `WorldState` 选择技能或连续策略输出 |
+| 4.Skills | `skills/`、`LunaPre/strategy_tools.py` | 锁球、绕球转、导航、射门、拦截、脱困等，可离线测试 |
+| 5.Actuation | `LunaPre/{communication,peripherals,motion/}.py`、`utils/IceLoongBits.py` | 速度护栏、混控/限幅、盘球/踢球、串口与 LINK |
+| Composition / Services | `LunaPre/{__init__,runtime}.py`、`utils/{uart_service,uart_client,managed_runtime}.py`、`tools/xel-run`、`control_panel.py` | 依赖注入、SIM/IL 选择、托管进程与面板 |
 
-## 关键实测数据
+更细的依赖门禁、装配顺序与历史审计见[架构总览](architecture.md)和[目录地图](directory-map.md)。
 
-!!! note "当前分支实测，会随代码变化"
-    下表中的数字来自 `Software/README.md` 记录的当前分支实测，不是长期承诺。换代码、换机器、换标定后必须重测；引用到海报/答辩前请附上复现命令与提交号。
+## 一次决策的链路
 
-| 验证项 | 环境 / 条件 | 结果 |
-| --- | --- | --- |
-| 本地全量 pytest | macOS arm64，`ROBOCUPX_BITS=SIM PYTHONPATH=src pytest src/tests -k "not fresh_interpreter" -q` | **1066 passed, 10 skipped, 2 deselected** |
-| 控制面板前端 | `node --test web/control_panel/tests/*.mjs` | **46 passed, 0 failed** |
-| VNext 2v2 全拟真 | 20 s，`full` 保真、`real` 相机、成像开启 | `exit=0`、`reason="duration"`、`warnings=[0]*7`、两台 `software.log` 0 errors |
-| 仿真视觉位姿 | 同上，robot1 / robot2 | 有效率均 **944/944（100%）**；XY 中位误差 **2.21 cm / 0.32 cm**，P95 **13.76 cm / 11.30 cm** |
-| 真车全量 pytest | `philia`（Pi 5 8G + Hailo-8），全量无过滤 | **1082 passed, 5 skipped, 1 deselected（0 failed）** |
-| 四路定位微基准 | Cortex-A76，30 帧离屏，4 路 640×480 SHM | `mean = 14.05 ms`（p50 14.01 / p95 14.42 / max 15.20）；`ROI_REFINE mean = 0.21 ms` |
-| 串口安全基准 | `tools.comm_bench --seconds 15 --rate 75`，motion inhibit | 空载超时节拍 **14.99 Hz**、composite p50 **50.20 ms**、`LINK_GET` p50 **10.15 ms** |
-| 服务长稳 | `lsh-macau.service` 实车连续运行 41+ 分钟 | 零重启零异常；温度 **67.5 °C**、内存 **663/7937 MiB**、`/dev/shm` **3.6 MB** |
-| 进程亲和与耗时 | 同上，PID 采样 | `Lsh-Macau` → Core {0,1}，CPU 7.8%；`Vision` → Core {0,1}，CPU 94.7%，Hailo Infer **17.61 ms**，约 **100.3 inf/s**；`FieldLocalizeWorker` → Core {2,3}，CPU 47.1% |
+1. `Sensor`/`VisionLink`/Bits/裁判更新本拍观测；`GetWorldState()` 冻结为只读快照。
+2. 决策（`Lsh-Macau` 规则策略或 `MLPStrategy` + `PolicyController`）决定想要什么。MLP 5.3 每 20 ms 控制拍配对 `observe/act`，按 40 ms 绝对截止时间做一次决策，不补跑漏拍。
+3. `ContinuousExecutor` 或技能层通过受保护接口输出：机体系速度经导航护栏 → 轮速分配/斜率/最大值 → 外设请求经许可与看门狗。
+4. `strategy_trace` 记录 tick、原始观测、决策原因、输出报告；`Native=true` 时 VizTracer 记录函数调用和参数。面板可把轨迹与函数时间线双向定位。
 
-这些数据能说明：**架构门禁、API 契约、仿真闭环和单机长稳在记录条件下通过**。它不能说明：四相机并发数小时 USB 稳定性、所有场地的定位精度、以及比赛负载下的表现 —— 这些仍要按现场流程验收。
+## 实测与验收边界（不要把旧数字当承诺）
 
-复现顺序（完整说明见[测试与验收](testing.md)与[快速开始](quickstart.md)）：
+| 项目 | 记录与结论 |
+|---|---|
+| 追踪开销（Skemma/Jetson Orin Nano Super，2026-12-17） | 固定合成球轨迹、20 ms 周期、每模式预热 100 拍计 1000 拍。仅事件 P95 3.737 ms，对比关闭 3.313 ms（+0.424 ms）；**Native 无参数 P95 6.726 ms**；**Native 含参数 P50 26.080 ms、超期 100%**，只能暂停控制后诊断。详见[策略追踪](strategy-trace.md)与 `docs/reviews/issue96-skemma-trace.json` |
+| 速度诊断（同机 2026-12-17） | 无反馈/有反馈诊断及预览三轮 p99 均 <0.5 ms 预算；只测 Python 函数调用，不含网络/浏览器/物理延迟。见[速度参数](speed-profile.md) |
+| 托管模式 | 有串口只读、归零应答与四相机并跑的历史实测；**尚缺**完整台架下失联/强杀/裁判锁定/拔线的物理停车验收，不能把“上层撤权”当成硬件保证。见[托管运行时](managed-runtime.md) |
+| MLP 5.3 | 单测覆盖合同、特征/记忆、执行器、队友链路和预检；仓库无训练权重，随机权重测试不证明比赛能力；需真实样本回放、完整控制链和目标机共载验证 |
+| 视觉/模型导出 | 本地有 Tuna/TensorRT 导出、量化和实拍校准记录（issue #95）；数字只对相应输入尺寸、模型、设备和校准集成立，换模型或平台要重测 |
 
-```bash
-cd Software && source venv/bin/activate
-python -m pytest src/tests -q -ra                      # 全量
-python -m pytest src/tests/test_architecture_layers.py -q
-node --test web/control_panel/tests/*.mjs
-PYTHONPATH=src venv/bin/python -m tools.comm_bench --seconds 15 --rate 75
-```
-
-## 一次控制周期里发生什么
-
-以 `Lsh-Macau.py` 的 20 ms 控制循环为例（`TICK_S = 0.02`），一个 tick 大致分六步：
-
-| 步骤 | 谁做 | 产物 |
-| --- | --- | --- |
-| 1 取数 | 1.Perception（`Sensor`/`VisionLink`/`referee`）与 Bits | 位姿、球、球门、底盘、裁判、队友原始观测 |
-| 2 冻结世界 | 2.WorldModel（`UnitedPosition.GetWorldState()`） | 一份只读 `WorldState`；本拍后续判断都基于它 |
-| 3 决策 | 3.Decision（`Lsh-Macau.py` 或 MLP 策略） | 选择分支：追球/持球/防守/脱困/传球/射门 |
-| 4 技能 | 4.Skills（`lockball`/`turn_to_with_ball`/`navigation`/`shooting` 等） | 速度意图、射门窗口、盘球功率 |
-| 5 执行 | 5.Actuation（`chassis`/`peripheral`/`Communication`） | 轮速、盘球、踢球、LINK 广播 |
-| 6 记录 | `strategy_trace` | 本拍事件与耗时写进 `log/runs/<RUN_ID>/` |
-
-关键点：**同一拍只读一份快照**。策略里不要在一次决策中反复调用 `FieldRobotPose()`/`RobotBallPos()` 再自己拼世界状态——用 `GetWorldState()` 拿冻结快照，既省重复查询，也避免“半拍新半拍旧”的观测。
-
-## 残余风险与未验收项
-
-以下条目来自 v9.0.0-rc.1 的“已知问题”与当前分支的边界；落实前不要写进对外宣传。
-
-| 风险 / 未完成项 | 现状 | 建议 |
-| --- | --- | --- |
-| 纯视觉定位频率口径 | README 标题写“15 Hz 纯视觉定位”，但 `Vision.FieldLocalizeHz` 默认 5.0，`configs/*.json` 也是 5.0 | 以现场实测日志为准；统一口径前不要引用 15 Hz 这个数字（待站方核实） |
-| MLP 权重缺失 | `src/MLPStrategy.py` 在模型缺失/合同不符时直接报错退出，没有规则兜底；README §5 的“自动回退 RuleFallbackPolicy”与代码不一致 | 上机前单独准备 `.npz`；把 `Lsh-Macau.py` 作为备用策略独立运行 |
-| MLP 合同版本 | README §5 写合同 3.1.0 / 8 个高层技能 / 6 维连续参数；`src/mlp/contracts.py` 已是 4.1.0（4 模式 / 4 连续参数 / 64 维 = 50 + 14） | 以代码与 `src/mlp/README.md` 为准，发布说明需同步 |
-| 四相机长稳 / 比赛负载 | 现有数据来自单机 41+ 分钟与 20 秒仿真；数小时 USB、四相机并发、完整比赛未验收 | 赛前按运维 checklist 做长稳与温度记录 |
-| 场地 / 光线泛化 | 定位精度依赖标定与场地线；不同场地/灯光未做系统评估 | 换场地重新标定并跑 `Tools/field_acceptance/vision_pose_check.py` |
-| 配置自定义键 | 模板外键会被精简落盘清掉 | 先改 `DEFAULT_CONFIG`，升级前备份 `src/ReasonData/data/` |
+旧页面里的 `1066 passed`、`1082 passed` 来自 12 月中旬之前的 Pi 5 分支提交说明，不是当前 main 或本 Wiki 重建时的验收数字；本 Wiki 不复制未重跑的测试总数。查询测试入口、环境依赖和已知失败边界见[测试与验收](testing.md)。
 
 ## 能力地图
 
-每个能力一句话，点链接进对应模块页：
-
-| 能力 | 一句话 | 模块页 |
-| --- | --- | --- |
-| 视觉 | 四路 USB 相机经 Hailo/TensorRT/YOLO/Blob 后端出球、门、底盘观测，支持共享视觉快照与单路热重连 | [视觉与定位](modules/perception.md) |
-| 定位 | Bits 位姿为主，可选场地线纯视觉定位（`PoseSource=bits/vision/vision-only`），与 IMU 航向、球门锚点、像素防出界护栏协同 | [视觉与定位](modules/perception.md) |
-| 控制 | 四轮非正交底盘混控、轮速限幅/滤波、场地系/机体系速度原语与禁区速度护栏 | [运动控制](modules/control.md) |
-| 技能 | 锁球、绕球转、导航到点/路径、射门窗口、拦截、防守、溜边等可注入、可离线测试的动作 | [技能层](modules/skills.md) |
-| 策略 | `Lsh-Macau.py` 双机强协作主策略：持球/丢球分支、角色互补、二点球与传球；`LunaPre` 组合根负责装配 | [策略与运行时](modules/strategy.md) |
-| MLP | 纯 NumPy 中层策略：`WorldState` 观测 → 双层记忆 → 网络输出高层模式与连续参数 → 技能执行器 | [MLP 高层策略](modules/mlp.md) |
-| 通信 | LINK 编解码与心跳、裁判盒语义、队友扩展帧、下位机串口节拍与运动抑制 | [上下位机通信](modules/communication.md) |
-| 面板 | Web 控制面板：概览/视觉/手动控制/标定/策略追踪/设置，以及离线复盘入口 | [控制面板](modules/panels.md) |
+| 能力 | 一句话 | 入口 |
+|---|---|---|
+| 策略追踪 | VizTracer 函数时间线 + 轨迹双向定位、显式 cause、事件-only 导航复盘、coredumpy | [策略追踪](strategy-trace.md) |
+| 托管运行 | UART/视觉/面板常驻服务，`xel-run` 切换策略，150 ms 授权，MLP 预检 | [托管运行时](managed-runtime.md) |
+| 速度参数 | 默认值单一来源、copy-on-write 参数快照、预览/应用、只读诊断 | [速度曲线与速度参数](speed-profile.md) |
+| 策略 | `Lsh-Macau.py` 主策略：持球/追球/防守、二点球与顶牛、队友协作 | [策略与运行时](modules/strategy.md) |
+| MLP | 连续中层策略 5.3.0：匿名底盘集合编码、时间槽、队友 16 字节扩展、连续动作 | [MLP 连续策略](modules/mlp.md) |
+| 控制 | 机体系/场地系速度、轮速分配、护栏、速度环与运动安全链 | [运动控制](modules/control.md) |
+| 技能 | 锁球、绕球转、导航、射门、拦截、防守、脱困、纯视觉边界 | [技能层](modules/skills.md) |
+| 感知 | 四路相机、Hailo/Tuna 后端、纯视觉定位、共享视觉和标定 | [视觉与定位](modules/perception.md) |
+| 通信 | IceLoongBits 协议、LINK、队友扩展、串口节拍/安全 | [上下位机通信](modules/communication.md) |
+| 面板 | Web 控制台、速度曲线、视觉、标定、手控、策略追踪 | [控制面板](modules/panels.md) |
 
 ## 阅读入口
 
-| 你是谁 | 推荐路线 | 目标 |
-| --- | --- | --- |
-| 新人 | [快速开始](quickstart.md) → [架构总览](architecture.md) → [目录地图](directory-map.md) → 跑 `examples/` 7 个示例 | 能独立启动策略、看懂一次控制周期、知道改哪个目录 |
-| 策略/技能开发 | [架构总览](architecture.md) → [策略与运行时](modules/strategy.md) → [技能层](modules/skills.md) → [MLP 高层策略](modules/mlp.md) → [测试与验收](testing.md) | 能在不碰硬件的前提下写技能并跑门禁 |
-| 比赛维护 | [运维与发布](operations.md) → [上下位机通信](modules/communication.md) → [控制面板](modules/panels.md) → [调试与排障](debugging.md) → [版本记录](changelog.md) | 能部署服务、看日志、定位现场故障、安全回滚 |
+| 你是谁 | 推荐路线 |
+|---|---|
+| 新人 | [快速开始](quickstart.md) → [架构总览](architecture.md) → [目录地图](directory-map.md) → `examples/` 示例 |
+| 策略/技能开发 | [策略与运行时](modules/strategy.md) → [技能层](modules/skills.md) → [MLP 连续策略](modules/mlp.md) → [测试与验收](testing.md) |
+| 排障/赛后复盘 | [调试与排障](debugging.md) → [策略追踪与函数时间线](strategy-trace.md) → [控制面板](modules/panels.md) → [速度曲线与速度参数](speed-profile.md) |
+| 比赛维护 | [运维与发布](operations.md) → [托管运行时](managed-runtime.md) → [上下位机通信](modules/communication.md) → [版本记录](changelog.md) |
 
-## 站点内导航
+## 站点导航
 
 | 页面 | 一句话 |
-| --- | --- |
-| [快速开始](quickstart.md) | 环境、首次启动、最小策略、常见错误 |
-| [架构总览](architecture.md) | 分层契约、门禁、运行时组装、历史审计 |
-| [目录地图](directory-map.md) | 顶层/`src` 目录、入口文件、新代码放哪 |
-| [视觉与定位](modules/perception.md) | 相机、检测、场地线定位、标定与数据录制 |
-| [运动控制](modules/control.md) | 底盘混控、速度原语、运动闸门与安全护栏 |
-| [技能层](modules/skills.md) | 锁球、绕球转、导航、射门、拦截、防守 |
-| [策略与运行时](modules/strategy.md) | `LunaPre` 组合根、`WorldState`、`Lsh-Macau` |
-| [MLP 高层策略](modules/mlp.md) | 观测/动作契约、双层记忆、NumPy 推理 |
-| [上下位机通信](modules/communication.md) | LINK 帧、裁判、队友链路、串口节拍 |
-| [控制面板](modules/panels.md) | 面板页面、手动控制、标定、策略追踪 |
-| [调试与排障](debugging.md) | 从症状到原因的排查路径 |
-| [测试与验收](testing.md) | 测试分层、门禁、仿真与真机验收 |
-| [运维与发布](operations.md) | 配置、systemd、日志、发布、checklist |
-| [版本记录](changelog.md) | 版本节点与变更摘要 |
-
-!!! warning "旧文档与当前分支的差异"
-    - `Software/README.md` 与 `v9.0.0-rc.1` 发布说明仍提到 `test_base_layer_boundaries.py`，该文件已在 2026-12-04 的测试清理中删除（规则并入 `test_architecture_layers.py`）。
-    - `Software/STRUCTURE.md` 是某一时刻的快照，个别条目（如旧策略入口）可能已不在当前分支；以当前分支的 `src/` 实际目录和分层门禁为准。
-    - 团队知识库中部分“软件总览”文章写于 `main` 早期（惰性代理、`offence.py`/`defence.py` 入口），与当前分支的急切初始化 + 五层 DAG 不同；两者冲突时以 Software 页和代码为准。
+|---|---|
+| [快速开始](quickstart.md) | 环境、首次启动、托管/直接入口、最小策略、常见错误 |
+| [架构总览](architecture.md) | 分层契约、依赖门禁、运行时装配 |
+| [目录地图](directory-map.md) | 目录、入口文件、新代码放哪、托管新增文件 |
+| [策略追踪与函数时间线](strategy-trace.md) | 按函数走线：原生 VizTracer 时间线、轨迹双向定位、dump、开销、限制 |
+| [托管运行时](managed-runtime.md) | 三服务、`xel-run`、控制权/授权/失效、安装回滚与验收边界 |
+| [速度曲线与速度参数](speed-profile.md) | 参数单一来源、预览/应用、速度诊断与实测 |
+| 核心模块 | [视觉与定位](modules/perception.md) · [运动控制](modules/control.md) · [技能层](modules/skills.md) · [策略与运行时](modules/strategy.md) · [MLP 连续策略](modules/mlp.md) · [上下位机通信](modules/communication.md) · [控制面板](modules/panels.md) |
+| [调试与排障](debugging.md) | 从症状到原因，先固定证据再改代码 |
+| [测试与验收](testing.md) | 分层测试、门禁、仿真与真机验收、缺依赖时跳过什么 |
+| [运维与发布](operations.md) | 配置、systemd、日志、发布、回滚、赛前检查 |
+| [版本记录](changelog.md) | 历史版本与 main 最新开发线摘要 |
 
 ## 事实来源
 
-本页内容取自以下源文件，改动时请以源文件为准：
+| 主题 | 参考源（本地 Software 仓库） |
+|---|---|
+| 当前功能/部署总入口 | `README.md`（开头“研究与现场调试”）、`docs/MANAGED_RUNTIME.md`、`docs/SPEED_PROFILE.md`、`docs/STRATEGY_TRACE.md` |
+| 追踪实现/接口 | `src/strategy_trace.py`、`src/trace_panel.py`、`src/panel_static/js/components/trace-bridge.js`、`src/tests/test_strategy_trace*.py` |
+| MLP 5.3 | `src/mlp/README.md`、`src/mlp/contracts.py`、`inference.py`、`controller.py`、`skill_executor.py`、`src/MLPStrategy.py` |
+| 分层/目录 | `STRUCTURE.md`、`src/tests/test_architecture_layers.py` |
+| 配置默认值/速度 | `src/ReasonData/config.py`、`src/ReasonData/speed_profile.py` |
+| 实测记录 | `docs/reviews/issue96-skemma-trace.json`、`issue20-skemma.json`、`issue90-*`、`issue95-vision.md` |
 
-| 主题 | 参考源 |
-| --- | --- |
-| 仓库定位、本分支五大改造、实测数据 | `Software/README.md` |
-| 目录与运行时分层契约 | `Software/STRUCTURE.md` |
-| 五层门禁、历史审计、已解决问题 | `Software/docs/ARCHITECTURE_AUDIT.md`、`Software/src/tests/test_architecture_layers.py` |
-| 新架构发布说明与迁移 | `Software/docs/releases/v9.0.0-rc.1.md`、`-usage.md` |
-| 接口与坐标语义 | `Software/docs/interface_semantics.md`、`Software/GETTING_STARTED.md` |
-| 配置默认值 | `Software/src/ReasonData/config.py` |
+!!! note "旧文档冲突怎么办"
+    `Software/README.md` 仍保留旧 Pi 5 分支章节、旧合同 5.0.0 和未更新测试总数；`src/mlp/README.md`、`contracts.py` 与当前 `docs/` 更接近代码。遇到冲突：先看源码合同与配置默认值，再看该主题的最新评审记录，最后才引用旧发布说明。
 
-继续阅读：[快速开始](quickstart.md) · [架构总览](architecture.md) · [目录地图](directory-map.md)
+继续阅读：[快速开始](quickstart.md) · [策略追踪与函数时间线](strategy-trace.md) · [托管运行时](managed-runtime.md) · [架构总览](architecture.md)

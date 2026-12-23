@@ -254,5 +254,6 @@ SIM 模式下 `Bits.Kick(1)`–`Bits.Kick(4)` 用 Unity 配置 `kick_speed_m_s` 
 - 技能句柄与契约：[技能层](skills.md)
 - 底盘指令与安全链：[运动控制](control.md)
 - 感知来源与纯视觉边界：[视觉与定位](perception.md)
-- MLP 高层策略如何接管决策：[MLP 高层策略](mlp.md)
-- 运行档案与现场复盘：[调试与排障](../debugging.md)
+- MLP 连续策略 5.3 如何接管决策：[MLP 连续策略](mlp.md)
+- 托管服务下启动/切换策略：[托管运行时](../managed-runtime.md)
+- 运行档案、函数时间线与现场复盘：[策略追踪与函数时间线](../strategy-trace.md)、[调试与排障](../debugging.md)

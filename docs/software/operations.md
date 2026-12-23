@@ -41,7 +41,7 @@
 | `Comm` | `CommandHz`、`LinkPollHz`、`SlowPollHz`、`LinkTimeoutS`、`FlushAfterWrite` | 调串口节拍（默认 60 Hz，现场实测再改） |
 | `Vision` | `CamPorts`、`CameraDevices`、`PoseSource`、`PoseYawSource`、`FieldLocalizeHz`、`FieldLocalizeEnabled`、`PureVisionMode`、`VisualBoundaryGuardEnabled`（像素防出界） | 调视觉/定位/纯视觉比赛 |
 | `Motion.RestrictedArea` | `BoundaryGuardEnabled`、`GoalBoxGuardEnabled`、`XLimit`/`YLimit`、`Clearance`、`ProtectionLevel` | 场地/规则变化 |
-| `Trace` | `Enabled`、`Native` | 现场是否自动录运行档案 |
+| `Trace` | `Enabled`、`Native`、`NativeArgs` | 默认只录事件；要按函数走线显式开 `Native=true`；`NativeArgs` 仅诊断且开销大 |
 | `Debug` | `FullLog`、`Beta` | 排障临时打开，赛后恢复 |
 
 !!! warning "不要同时让两个进程写 config.json"
@@ -83,6 +83,9 @@ cp configs/eleos.json src/ReasonData/data/config.json
 ```
 
 ## 部署与开机自启
+
+!!! warning "先分清托管模式和直接模式"
+    当前 main 新增了常驻托管模式：`xel-uart` / `xel-vision` / `xel-panel` 三项用户服务保持串口、四相机和面板可用，策略用 `xel-run <策略.py>` 启动/切换；它不再是“策略与面板只能二选一”。下面两套 `main.service` 方式属于**直接模式**（SIM、开发机或未启用托管服务的机器）。混跑会抢设备。托管安装、权限/占领规则、回滚和尚未完成的台架验收见[托管运行时](managed-runtime.md)。
 
 ### 仓库提供的两套安装方式
 
@@ -145,7 +148,7 @@ TimeoutStopSec=30     # 留给 safe_shutdown() 停底盘/关盘球/释放视觉
 
 ### 与服务互斥的进程
 
-- `main.service` 与控制面板**不能同时跑**：它们抢同一套串口/相机/底盘。启用服务前先关面板，反之亦然。
+- **直接模式**下 `main.service` 与控制面板不能同时跑：它们各自开串口/相机/底盘。启用前先关面板，反之亦然；托管模式由 `xel-uart`/`xel-vision` 统一持有，不要和这些直接入口混用。
 - neikos 上还遗留一个 `robocup-control-panel.service`（当前 disabled），不要和 `main.service` 同时启用。
 - 视觉只能有一套：`vision_utils.Vision.UnitedVision` 与 `LunaPre` 的 `VisionLink` 子进程不能同时存在（两套会抢相机和 GPU，导致过热/零检测）。
 
@@ -155,14 +158,14 @@ TimeoutStopSec=30     # 留给 safe_shutdown() 停底盘/关盘球/释放视觉
 | --- | --- | --- |
 | systemd 标准输出 | `journalctl -u main.service -f` | 服务启动失败、崩溃、重启原因 |
 | 应用日志 | `log/YYYYMM.log`（`ReasonData` 的 loguru 文件 sink） | 策略运行细节；5 MB 轮转、保留 1 天 |
-| 运行档案 | `log/runs/<UTC时间_PID_随机编号>/` | `metadata.json`、`events.jsonl`、`trace.json`、`scene.coredumpy`、`source/` |
-| 面板回放 | 控制面板「策略追踪」页 | 看轨迹、调用耗时、单拍详情 |
-| 离线复盘 | `cd src && python -m tools.review [run_id] --tick N` | 不连机器人，逐行扫描档案 |
+| 运行档案 | `log/runs/<UTC时间_PID_随机编号>/` | `metadata.json`、`events.jsonl`、`file_info.json`、`source/`，以及仅在写入/保存时有内容的 `trace.json`、`scene.coredumpy` |
+| 面板回放 | 控制面板「策略追踪」页 | 左侧轨迹与右侧 VizTracer 函数时间线双向定位；默认只记事件，Native 需显式开启 |
+| 离线 CLI | `cd src && python -m strategy_trace show <RUN_ID> --limit 50` | 不连机器人；也可 `export` / `import` `.xeltrace.zip`；旧 `tools.review` 已移除 |
 
 相关开关与环境变量：
 
 ```bash
-# 关闭标准策略的自动档案（默认开启）
+# 关闭标准策略的自动事件档案（默认开启）
 # config.json: {"Trace": {"Enabled": false}}
 XEL_TRACE=0 python src/Lsh-Macau.py
 
@@ -172,6 +175,8 @@ XEL_TRACE_DIR=/path/to/runs
 # 覆盖日志目录与日志级别
 XEL_RUNTIME_LOG_DIR=/tmp/xel-log XEL_LOG_LEVEL=DEBUG python src/Lsh-Macau.py
 ```
+
+要录制原生函数时间线，必须安装 `viztracer` 并把 `Trace.Native` 显式设为 `true`（`NativeArgs` 默认 `false`，采集参数会明显拖慢控制环，只用于暂停控制后的诊断）。`XEL_TRACE=1/on/true` 只强制事件、不打开 Native。检查档案 `metadata.json` 的 `trace_mode.effective` 和顶层 `native` 判断实际是否生效；完整步骤与开销见[策略追踪与函数时间线](strategy-trace.md)。
 
 !!! tip "现场先看三样"
     出问题时按 `systemctl status → journalctl -n 100 → log/runs/<最新>/metadata.json + events.jsonl` 的顺序看，通常能在 3 分钟内判断是“没启动”“启动后崩”“启动正常但策略分支不对”中的哪一类。

@@ -8,7 +8,10 @@
 | 路线 | 你需要 | 配置 | 风险 |
 | --- | --- | --- | --- |
 | 模拟器（推荐第一次） | 电脑 + Unity 项目 `SoccerSimulatorForXels` + 本仓库 | `RoboInfo.Bit = "SIM"`，`Sim.UnityIP`、`Sim.RobotId` | 低：不会驱动真实电机 |
-| 真机 `IL` | 机器人（当前主推 Pi 5 8G + Hailo-8）、串口权限、相机 | `RoboInfo.Bit = "IL"`，`Ports.IceLoongPort`、`Vision.CamPorts` | 高：轮速、盘球、踢球都会动 |
+| 真机 `IL` | 机器人（Pi 5 8G + Hailo-8，或 Jetson TensorRT/Tuna）、串口权限、相机 | `RoboInfo.Bit = "IL"`，`Ports.IceLoongPort`、`Vision.CamPorts` | 高：轮速、盘球、踢球都会动 |
+
+!!! note "直接模式与托管模式"
+    SIM、开发机以及未安装托管服务的真机继续用本页的 `python src/<策略>.py` 直接入口。**已部署 `xel-uart` / `xel-vision` / `xel-panel` 的机器人不要再用直接入口抢串口**，而要用 `xel-run <策略.py>` 切换策略。托管服务的安装、控制权和验收边界见[托管运行时](managed-runtime.md)。
 
 !!! warning "真机先架空、先清场"
     真机路线第一步不是跑策略，而是确认机器人**架空或锁死**、场地无人、裁判许可可控。不要在桌边直接跑 `Lsh-Macau.py`；先用只读示例确认位姿/球/相机都正常，再逐步放开运动。
@@ -90,7 +93,9 @@ Jetson/Hailo 机器不要用 `requirements.txt` 代替平台依赖，必须用 `
 | `Vision.CamPorts` | 逻辑相机顺序（后、左、前、右） | 默认 `[0, 2, 4, 6]`，按实际 USB 口调整 |
 | `Vision.PoseSource` | 位姿来源：`bits` / `vision` / `vision-only` | 平时保持 `bits`；纯视觉实验再切 |
 | `Motion.RestrictedArea.*GuardEnabled` | 场地边界/球门禁区护栏 | 默认开启；只在标定排障时临时关 |
-| `Trace.Enabled` | 自动记录运行档案 | 默认 `true`，现场排查很有用 |
+| `Trace.Enabled` | 自动记录结构化事件运行档案 | 默认 `true` |
+| `Trace.Native` | VizTracer 原生函数时间线 | 默认 `false`；要“按函数走线”先显式设 `true`，并安装 `viztracer` |
+| `Trace.NativeArgs` | 函数参数采集 | 默认 `false`，只有 `Native=true` 才生效，开销很大，仅暂停控制后诊断 |
 
 ### 2. 串口与相机权限（真机）
 
@@ -105,6 +110,8 @@ Jetson/Hailo 机器不要用 `requirements.txt` 代替平台依赖，必须用 `
 
 ### 3. 启动主策略
 
+直接模式（SIM、开发机或尚未接入托管服务的真机）：
+
 ```bash
 # 模拟器
 python src/Lsh-Macau.py
@@ -115,7 +122,18 @@ cd src && python Lsh-Macau.py
 
 `Lsh-Macau.py` 是当前比赛主策略，启动后会 `UnitedPosition.StartVision()` 并进入 20 ms 控制循环；退出（含 `Ctrl+C`）时会执行 `chassis.stop()` 与 `peripheral.Dribble(False)`。
 
+已安装托管服务时，在机器人上用 `xel-run` 启动/切换策略，可以让串口、视觉和面板保持常驻：
+
+```bash
+xel-run Lsh-Macau.py            # 新策略登记会撤销旧策略授权，不恢复上一个策略
+xel-run MLPStrategy.py          # 需要合同 5.3.0 权重（XEL_MLP_MODEL 或默认路径）；缺权重不会启动
+```
+
+`MLPStrategy.py` 的 `STRATEGY_PREFLIGHT = "mlp-policy"` 会在 import/登记前只读检查权重；失败时旧策略仍保留授权。不要同时混用 `xel-run`、旧 systemd 策略服务和直接启动脚本。
+
 ### 4. 启动控制面板
+
+直接模式（托管模式已有 `xel-panel`，不要再起第二个面板）：
 
 ```bash
 python src/control_panel.py
@@ -129,9 +147,17 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 # 浏览器进入「策略追踪」页，读取 log/runs/<RUN_ID>/
 ```
 
-### 5. 安全停止
+### 5. 按函数走线看一次策略
 
-- 手动跑：`Ctrl+C`，策略的 `finally` 会停底盘、关盘球、释放视觉；
+1. 在 `src/ReasonData/data/config.json` 临时加 `"Trace": {"Enabled": true, "Native": true, "NativeArgs": false}`（默认 `Native=false`，只记 `events.jsonl`）。
+2. 启动策略后打开控制面板 → **策略追踪**，选一条运行；运行中可点「保存现场」，让策略在下一个 step 边界写出 trace/coredumpy。
+3. 点击左侧轨迹或拖动时间轴，右侧原生 VizTracer/Perfetto 会定位到对应函数区间；选择右侧函数/区间，左侧轨迹跳回对应时刻。用 `metadata.json` 的 `trace_mode.effective` 确认函数时间线真的生效。
+4. 下载 `.xeltrace.zip` 可在另一台电脑用 `python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-vision` 离线导入。完整参数、CLI、`cause_id` 和实测开销见[策略追踪与函数时间线](strategy-trace.md)。
+
+### 6. 安全停止
+
+- 直接手动跑：`Ctrl+C`，策略的 `finally` 会停底盘、关盘球、释放视觉；
+- 托管模式：`xel-run` 前台脚本按 `Ctrl+C` 停当前策略，`xel-uart`/`xel-vision`/`xel-panel` 保持运行；要停服务用 `systemctl --user disable --now ...`，见[托管运行时](managed-runtime.md)；
 - systemd 跑：`sudo systemctl stop main.service`（显式 stop 不会被 `Restart=always` 拉起）；
 - 面板的手动控制有 0.45 s 命令看门狗，停止操作后会自动归零，但**不要依赖它代替 `stop`**。
 
@@ -217,10 +243,10 @@ node --test web/control_panel/tests/*.mjs
 | `diagnose.py` | 现场诊断：信息/位姿/执行器/工具 | `python src/diagnose.py --info`、`--pose`、`--act` |
 | `tools.comm_bench` | 串口命令节拍与时延（运动抑制、轮速恒 0） | `PYTHONPATH=src venv/bin/python -m tools.comm_bench --seconds 15 --rate 75` |
 | `vision_pose_check.py` | 视觉定位与下位机位姿对照（只读面板接口，不需要停进程） | `python3 Tools/field_acceptance/vision_pose_check.py --static-s 10` |
-| `tools.review` | 离线复盘最近一次运行档案 | `cd src && python -m tools.review` |
+| `strategy_trace` CLI | 列出/查看/导出/导入运行档案（不在的 `tools.review` 已过时） | `cd src && python -m strategy_trace show <RUN_ID> --limit 50`；`python -m strategy_trace --help` |
 
 !!! note "本机与实车结果会不同"
-    本机（macOS）全量跑出过 `1066 passed, 10 skipped, 2 deselected`，但 `test_referee_serial.py` 在无 PTY 的机器上会失败；缺 `scipy`/`viztracer`/`torch` 时会出现跳过项。实车 `philia` 的基线是 `1082 passed, 5 skipped, 1 deselected`。数字只用于判断“改动前后有没有明显回退”，不是固定门槛。
+    旧页面记录的 `1066 passed` / `1082 passed` 来自更早的 Pi 5 分支提交，不能当成本地 main（`2c50e45`）或本次文档更新的重跑结果。测试是否通过看当前命令的 failed 与 skipped 原因；缺 `scipy`/`viztracer`/`torch` 时可能跳过对应项。函数时间线专项见[策略追踪页](strategy-trace.md)，MLP 5.3 专项见[MLP 连续策略](modules/mlp.md)。
 
 ## 常见启动错误
 
@@ -239,7 +265,9 @@ node --test web/control_panel/tests/*.mjs
 
 - 想理解为什么代码这样拆：[架构总览](architecture.md)、[目录地图](directory-map.md)
 - 想写技能/策略：[技能层](modules/skills.md)、[策略与运行时](modules/strategy.md)；写策略前先读仓库内 `src/STRATEGY_CODE_STYLE.md`
-- 想调模型/MLP：[MLP 高层策略](modules/mlp.md)
+- 想调模型/MLP：[MLP 连续策略 5.3](modules/mlp.md)
+- 想复盘“函数怎么走/场上怎么走”：[策略追踪与函数时间线](strategy-trace.md)
+- 想换托管服务/调速度：[托管运行时](managed-runtime.md)、[速度曲线与速度参数](speed-profile.md)
 - 想排查现场问题：[调试与排障](debugging.md)、[控制面板](modules/panels.md)
 - 想部署/发布：[运维与发布](operations.md)、[版本记录](changelog.md)
 

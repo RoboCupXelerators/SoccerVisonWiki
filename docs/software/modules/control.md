@@ -169,11 +169,11 @@ Python 向量双向校验；最大 Python/C 电机目标差 `2.12170974496e-05 r
 | `Motion.EnableCoupledWheelAllocator` | `True` | 启用耦合饱和分配 |
 | `Motion.WheelAllocatorSaturationMode` | `preserve_twist` | 饱和策略：保平移/先转/先平移 |
 | `Motion.EnableWheelSlewLimit` | `True` | 轮速变化率限制 |
-| `Motion.TractionWheelSlewRate` | `1100` | RPM/s 上限（约 3.3 m/s²） |
+| `Motion.TractionWheelSlewRate` | `3200` | RPM/s 上限；`TractionDtMax=0.08` 限制斜率步长 |
 | `Motion.EnableTurnTranslationDerate` | `True` | 大角速度时压平移（最小 0.6 倍） |
+| `Motion.TurnTranslationMinScale` | `0.6` | 转向平移降速的下限比例 |
 
-饱和分配有三种模式：`preserve_twist`（默认，按峰值整体缩放）、`turn_first`
-（先保旋转再给平移）、`translation_first`（先保平移再给旋转）。
+当前 `ReasonData/speed_profile.py` 允许的饱和模式是 `preserve_twist`（默认，按峰值整体缩放）、`turn_first`、`rotation_first`、`translation_first`、`planar_first`；各模式的分配细节以 `motion_backend.py`/分配器源码为准。**速度参数现在由面板总览的“速度 → 候选参数 · 预览与应用”统一管理**：默认值来自 `DEFAULT_CONFIG`，校验口径来自 `validate_speed_profile`，候选写入 `Car` 的私有 copy-on-write 快照，重启后恢复。字段定义、四层诊断、token 要求与实测见[速度曲线与速度参数](../speed-profile.md)。
 
 **速度环**（`Motion.VelocityLoop`，默认 `Enabled=False`）把开环轮速改成
 "加速度受限参考 + 实测速度 PI"：参考限 `AccelMps2=1.6` / `DecelMps2=2.6`，
