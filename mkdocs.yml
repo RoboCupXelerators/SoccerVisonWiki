@@ -114,6 +114,7 @@ nav:
           - 2026-09 技术大更新: team/log/2026-09-07_主要技术大更新总览.md
           - 2026 年 9-10 月工作日志: team/log/2026-10-19_Software与模拟器工作日志.md
           - 连续导航调优: team/log/navigation-continuous-20261119.md
+          - Skemma 视觉推理优化测试史（#95）: team/log/2026-12-24_skemma-vision-inference-issue95.md
           - 运球器电机选型: team/log/运球器电机选择_总结.md
           - 运球器齿轮传动: team/log/运球器齿轮传动设计分析.md
       - 规范与指南:

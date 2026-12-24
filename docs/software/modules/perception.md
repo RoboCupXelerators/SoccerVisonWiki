@@ -310,6 +310,7 @@ score += 1000.0 if clipped else 0.0     # 边缘裁切框几乎必然抢错，�
 
 ## 延伸阅读
 
+- [Skemma 视觉推理优化测试史（#95）](../../team/log/2026-12-24_skemma-vision-inference-issue95.md)
 - 运动控制如何消费位姿与视觉边线：[运动控制](control.md)
 - 视觉数据在策略里的用法与降级分支：[策略与运行时](strategy.md)
 - 面板如何显示视觉/定位状态：[控制面板](panels.md)
