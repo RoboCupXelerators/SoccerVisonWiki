@@ -53,6 +53,10 @@ xel-run ./我的策略.py 参数1 参数2
 - 专用发布目录根可放空标记 `.xel-managed`：存在时，没有环境变量的面板和内置 Python 策略也默认走托管 socket 与共享视觉。**共享开发检出不要创建这个标记**，否则影响别的直接运行脚本。
 - 直接模式下策略/面板/视觉互相争串口和相机的旧规则仍然适用；不要把未接入托管的老脚本和托管服务混跑。旧 `control_panel.py` 还可能自动停掉串口占用者；当前托管面板不会停常驻串口服务。
 
+## 外设接口
+
+已装配的 `peripheral.ShootBall` 接受旧档位或显式 `kick_time_ms`（互斥），通过 `uart_client` 发给 `xel-uart`，权限、闸门、时效与停车确认规则不变。`peripheral.showLED` 通过 `ShowAscii` 提交显示请求，不申请或续期运动控制权。模拟器和比赛分支的差异见[通信接口](modules/communication.md)。
+
 ## 控制权、授权与停车的语义
 
 - `uart_control`（串口服务端）是唯一修改授权状态的地方；`Bits` 是串口状态唯一拥有者。授权时间、命令时间、截止时间都取服务端 `time.monotonic()`。

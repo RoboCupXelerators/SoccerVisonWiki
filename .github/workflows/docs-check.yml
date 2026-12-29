@@ -1,0 +1,35 @@
+name: Check wiki
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-docs.txt
+      - run: pip install -r requirements-docs.txt
+      - run: mkdocs build --clean
+      - run: npx --yes pagefind@1.6.0 --site site --root-selector ".md-content__inner" --include-characters "_./-"
+      - name: Verify interface pages
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for p, token in {
+              "software/modules/communication": "kick_time_ms",
+              "api/generated/lunapre-peripherals/peripherals-shootball": "kick_time_ms",
+              "api/generated/lunapre-peripherals/peripherals-showled": "showLED",
+              "api/generated/utils-iceloongbits/iceloongbits-showascii": "ShowAscii",
+              "api/generated/utils-uart-client/kick": "kick_time_ms",
+          }.items():
+              page = Path("site") / p / "index.html"
+              assert page.exists(), page
+              assert token in page.read_text(), (page, token)
+          assert Path("site/pagefind").is_dir()
+          PY

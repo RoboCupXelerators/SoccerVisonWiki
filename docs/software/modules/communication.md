@@ -1,7 +1,7 @@
 # 上下位机通信
 
 上位机（Linux：策略/视觉/决策）与下位机（STM32 运动控制器）之间只有一条串口：
-上位机每拍发四轮 RPM、盘球功率和弹射档位，下位机回位姿（ESKF 五轴）、裁判解锁引脚、
+上位机按控制周期发送四轮 RPM、盘球功率，按需发送一次性弹射和显示请求，下位机回位姿（ESKF 五轴）、裁判解锁引脚、
 盘球电流、电池电压，并转发队内链路数据。本页讲清 Bits 协议栈、60 Hz 生产节拍与 75/100 Hz
 实测边界、安全机制和现场排查。默认配置的结论先行：**60 Hz 达标但没余量，75 Hz 可上真机，
 100 Hz 不作为比赛默认值**。
@@ -49,7 +49,7 @@
 | `RESET_POSE` | `0x02` | ↑ | 1 字节 | 请求重置 ESKF |
 | `GET_POSE` | `0x03` | ↑ | 1+20 字节（5×float32） | 位姿 `x/y(mm) + yaw(deg) + vx/vy(mm/s)`；5 个 INF 表示未初始化 |
 | `SET_WHEELS_SPEED` | `0x04` | ↑ | 1 字节 | 四轮 RPM（float32×4） |
-| `KICK` | `0x05` | ↑ | 1 字节 | 弹射档位 1–4 |
+| `KICK` | `0x05` | ↑ | 1 字节 | 球类机器人弹射请求，浮点导通时间（ms）；旧档位由上位机兼容 |
 | `SET_DRIBBLE_SPEED` | `0x06` | ↑ | 1 字节 | 盘球功率 0–1 |
 | `GET_REFEREE_UNLOCK_PIN` | `0x07` | ↑ | 1+1 字节 | 裁判解锁引脚 |
 | `MORSE_PLAY` | `0x08` | ↑ | 1 字节 | 蜂鸣/摩斯提示 |
@@ -58,6 +58,7 @@
 | `LINK_STATUS` | `0x0B` | ↑ | 1+5 字节 | 配对状态 `pair_id/pair_state/answer_age_ms` |
 | `GET_DRIBBLE_CURRENT` | `0x0C` | ↑ | 1+4 字节 | 盘球电流（A） |
 | `GET_BATTERY_VOLTAGE` | `0x0D` | ↑ | 1+4 字节 | 电池电压（V） |
+| `SHOW_ASCII` | `0x0F` | ↑ | 1 字节 | ASCII 单字符及 RGB 显示；应答 `0x8F` |
 | `GET_MOTION_GATE` | `0x10` | ↑ | 1+1 字节 | 拿起/放下闸门状态（固件可选，默认不探测） |
 | `GET_CAPABILITIES` | `0x11` | ↑ | 1+2 字节 | 能力位（bit1 = 支持 `0x10`） |
 
@@ -71,6 +72,23 @@
   超时用 `link_response_timeout_s`（默认 10 ms，且 ≤ 周期 80%）。
 - **异常恢复**：串口 I/O 异常 → 计数、关端口、重开、重新握手；命令线程不退出。
 - **关闭**：`close()` 先补发零轮速/零盘球收尾帧，再 flush、关端口，之后禁止隐式重连。
+
+### 弹射与 LED 接口（2026-12-29）
+
+| 使用层 | 可调用接口 | 说明 |
+| --- | --- | --- |
+| 策略 / 外设 | `Peripherals.ShootBall(level=None, *, kick_time_ms=None, min_interval_s=0.0)` | 档位与显式毫秒参数互斥；许可、闸门和请求间隔检查仍生效 |
+| 托管 UART | `Bits.Kick(power_level=None, *, kick_time_ms=None)` | 通过服务提交一次性请求，不续期 drive；返回服务接受状态，拒绝/失败不自动重发 |
+| 直接 IL | `IceLoongBits.Kick(value=None, *, kick_time_ms=None)`、`IceLoongBits.SetKickTimeMs(kick_time_ms)` | 明确使用关键字避免旧整数档位歧义；后者为直接 IL 的默认值接口 |
+| 旧档位 | `SetKickPowerLevel(power_level)` | 已有 1–4 档接口保留 |
+| 模拟器 SIM | `XeleratorSimBits.Kick(power_level=None)` | 仍为四档；没有真实毫秒脉冲模型，不支持 `kick_time_ms` |
+| LED 外设 | `Peripherals.showLED(ascii_char="", r=255, g=255, b=255)` | 单个可打印 ASCII 字符，RGB 通道整数；空字符串表示清屏 |
+| LED 后端 | `ShowAscii(ascii_char, r, g, b)` | 直接 IL 与托管 UART 均有；收到下位机显示应答才返回 True，不申请或续期运动控制权 |
+
+托管模式应优先使用已装配的 `peripheral`，不要重新打开串口。
+弹射接口返回成功仅表示请求/协议层成功，不证明实际击球成功；LED 应答不证明可见显示效果。
+不同分支的显示仲裁并不完全相同：比赛分支 `fix/turn-with-ball-pi5` 有呼吸灯、手动显示及故障显示优先级；main 不含这一仲裁。
+接口依据 Software `e1395785`；比赛分支显示仲裁依据 `6f996593`。硬件使用必须与实际固件版本一致，本次更新只核对源码和离线 CI，未操作比赛机器。
 
 ### 队内链路（LINK）
 
@@ -169,8 +187,7 @@
 | 电机许可 | 裁判解锁引脚 + `Car.CanMove()` | 无许可时策略停车、关外设；通信层不绕过 |
 
 `MotionInhibit` 是**台架/测试专用**开关，放在独立的 `safety.json` 是刻意的：
-它会随仓库/配置传播到别的机器上，所以不能塞进 `config.json`。开启后不要指望
-`KICK` 被"发一个安全力度"——合法档位只有 1–4，没有零力度，只能整条不发。
+它会随仓库/配置传播到别的机器上，所以不能塞进 `config.json`。开启后 `KICK` 请求整条不发；浮点接口并不改变运动抑制规则。
 
 ## 复现与排查
 
@@ -209,7 +226,7 @@ stty -F /dev/ttyTHS1 460800 cs8 -cstopb -parenb -crtscts clocal raw
 | 周期只有 20–40 Hz | Jetson 上事务内 `flush()` | 看 `Comm.FlushAfterWrite` | 默认关；用 `comm_bench --noflush` 复核 |
 | 偶发 late / 漏拍 | USB/固件抖动、LINK 超时过大 | `late` 计数、复合帧 max | 降 `LinkPollHz`、压 `LinkTimeoutS`、慢变量降频；先看 max 再怀疑 Python |
 | 队内看不到队友 | ESP32 未配对/掉线 | `Bits.GetLinkStatus()` 的 `pair_state`/`answer_age_ms` | `BOOT`=刚上电、`LOST`=对端掉线；检查 ESP32 供电与天线 |
-| 弹射不发/连发白踢 | motion inhibit、电容未充电 | `GetMotionInhibit()`、调用间隔 | 关 inhibit；`ShootBall(min_interval_s=0.2)` |
+| 弹射不发/连发白踢 | motion inhibit、电容未充电 | `GetMotionInhibit()`、调用间隔 | 核对许可状态、后端和请求间隔；保持现有运动保护 |
 | 电池电压一直 `None` | 固件 ADC 未就绪（≤1.0 V 哨兵） | `GetBatteryVoltage()`、固件版本 | 等固件采样或升级固件；不要用 0 V 判断没电 |
 
 !!! warning "协议版本必须成对切换"
