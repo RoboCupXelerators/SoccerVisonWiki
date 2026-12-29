@@ -268,7 +268,7 @@ def _usage_block(mentions: list[dict[str, Any]]) -> list[str]:
 
 
 def _page(item: dict[str, Any], module_items: list[dict[str, Any]], data: dict[str, Any]) -> str:
-    source = data["source"]
+    source = item.get("source", data["source"])
     commit = source.get("commit") or "unknown"
     dirty = "（工作树含未提交改动）" if source.get("dirty") else ""
     kind = item["kind_label"]
@@ -339,7 +339,10 @@ def _page(item: dict[str, Any], module_items: list[dict[str, Any]], data: dict[s
         attributes = _md_text(item.get("attributes") or "")
         if attributes:
             lines += ["## 属性", "", attributes, ""]
-    lines += _call_example(item, module_items)
+    if item.get("bound_interface"):
+        lines += ["## 调用方式", "", "请使用已经装配的对象（策略中的 `peripheral` 或已有 `Bits`），不要为了调用此接口重新构造硬件后端。参数和后端差异见[通信接口](/SoccerVisonWiki/software/modules/communication/)。", ""]
+    else:
+        lines += _call_example(item, module_items)
 
     if item["kind"] == "class":
         class_methods = [
@@ -385,7 +388,7 @@ def _index(data: dict[str, Any], by_module: dict[str, list[dict[str, Any]]]) -> 
     lines = [
         "# API 参考",
         "",
-        f"> 由 `Software` 源码生成：commit `{commit}`{dirty}。共收录 **{counts['symbols']}** 个符号"
+        f"> 基础 `Software` API 快照：commit `{commit}`{dirty}。共收录 **{counts['symbols']}** 个符号（部分接口单独更新，准确版本见各符号页面）"
         f"（{counts['functions']} 个函数、{counts['methods']} 个方法、{counts['classes']} 个类），"
         f"其中 {counts['with_doc']} 个有 docstring。",
         "",

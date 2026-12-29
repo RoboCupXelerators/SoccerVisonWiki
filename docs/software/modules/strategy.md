@@ -241,13 +241,15 @@ if __name__ == "__main__":
 | 罚时/换人 | 裁判协议没有细化状态；以现场裁判/手动 `STOP` 为准（待验证是否有外部工具补） |
 | 纯视觉开球 | `PureVisionMode` 下开球方向由 IMU + 球门锚点锁定，不依赖下位机 x/y |
 
-### 模拟器四档弹射
+### 弹射与 LED 调用契约
 
 SIM 模式下 `Bits.Kick(1)`–`Bits.Kick(4)` 用 Unity 配置 `kick_speed_m_s` 的
 `1/2、2/3、5/6、1` 倍；`SetKickPowerLevel(level)` 设默认档位。
 适配器发送归一化比例，旧 `Sim.KickStrength`/`XEL_SIM_KICK_STRENGTH` 不再二次放大，
-需与支持该语义的模拟器版本配套。真机上 `ShootBall(level)` 的档位语义以
-`LunaPre/peripherals.py` 与下位机固件为准。
+需与支持该语义的模拟器版本配套；SIM 无真实导通时长模型，仍不支持浮点毫秒参数。
+真机 IL / 托管 UART 的 `ShootBall(level=None, *, kick_time_ms=None, min_interval_s=0.0)`
+同时保留旧档位和显式毫秒参数，二者互斥。`peripheral.showLED(ascii_char, r, g, b)`
+为非运动显示接口，空字符串清屏。接口签名、后端差异、许可及应答语义见[通信接口](communication.md)。
 
 ## 延伸阅读
 
