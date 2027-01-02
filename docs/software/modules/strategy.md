@@ -61,6 +61,7 @@ finally:
 | 3 | 球观测与持球 | `RobotBallPos()`、`BallStatus()` | 视觉持球丢失 0.35 s 内仍算"隐藏持球" |
 | 4 | 队友状态 | `read_peer()` 读 16 字节扩展帧 | 无队友/过期 → `peer=None`，自己看不到球时借用队友球位 |
 | 5 | 进攻方向对齐 | `_sync_attack_frame()`、`vote_goal_color()` | 雷达 180° 镜像时进入视觉降级 |
+| 5a | 门色来源 | `vote_goal_color()` | 视觉门色来自 Tuna 同帧原图确认；颜色证据不足时该帧不产生新门色输出，投票继续按既有规则累积 |
 | 6 | 裁判/闸门 | `chassis.CanMove()` | 无许可：停车、关盘球、只跑感知与门色投票后 `return` |
 | 7 | 禁区脱困 | `navigation.RestrictedArea()` | 不安全时只做脱困并广播 `AVOIDING` |
 | 8 | 角色选择 | `choose_role()`（attack/defend 滞回） | 角色切换有最短保持时间，避免每秒翻面 |
@@ -250,6 +251,15 @@ SIM 模式下 `Bits.Kick(1)`–`Bits.Kick(4)` 用 Unity 配置 `kick_speed_m_s` 
 真机 IL / 托管 UART 的 `ShootBall(level=None, *, kick_time_ms=None, min_interval_s=0.0)`
 同时保留旧档位和显式毫秒参数，二者互斥。`peripheral.showLED(ascii_char, r, g, b)`
 为非运动显示接口，空字符串清屏。接口签名、后端差异、许可及应答语义见[通信接口](communication.md)。
+
+两个本轮新增的约束：
+
+- **航向恢复期禁止射门**（`3c2767f`）：`Sensor.heading_recovery_pending` 为真（post-gap 镜像未定或纯视觉航向待确认）时，`peripheral.ShootBall` 直接拒绝并记 `ShootBall.denied{reason: heading_recovery_pending}`，盘球与停车不受影响。**不要因为弹射返回 `False` 就重试到死，先看航向是否在恢复。**
+- **主板状态灯不再归策略独占**：`xel-uart`（直连时是 LunaPre 运行时）默认自动驱动点阵，故障期间普通 `showLED` 请求会被拒；按主板 PAGE 键关闭自动灯效后自定义显示才生效，详见[通信接口](communication.md#page2026-12-30)。
+
+### Eleos 开环档对主策略的影响（`58e9900`）
+
+`Lsh-Macau.py` 在 `use_eleos_open_loop()` 为真时改用一组更陡的近区参数（其余机器不变）：`APPROACH_MAX_MPS=1.30`、`APPROACH_DECEL=3.042`、`APPROACH_END_MPS=0.325`、滚动接球末速 `ROLLING_END_MPS=0.195`、`ROLLING_CLOSE_MAX_MPS=0.585`；追球转向 3.9 /s、最高 156 °/s，16 cm 内交给锁球控制器。这些是取消开环 1.3 倍率后按同一稳态轮速反推的绝对值，**不要再乘旧系数**；完整换算表见[速度曲线与速度参数](../speed-profile.md)。
 
 ## 延伸阅读
 

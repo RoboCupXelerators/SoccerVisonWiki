@@ -26,12 +26,12 @@
 
 | 层 | 职责 | 允许直接依赖 | 代表文件 |
 | --- | --- | --- | --- |
-| 0.Base | 配置、日志、坐标/角度/哨兵纯函数、场地几何、球与场地常量、运行档案 | Base | `src/ReasonData/config.py`、`src/utils/coordinates.py`、`src/LunaPre/{ball,field,state}.py`、`src/strategy_trace.py` |
+| 0.Base | 配置、日志、坐标/角度/哨兵纯函数、航向连续性校验、场地几何、球与场地常量、运行档案 | Base | `src/ReasonData/config.py`、`src/utils/coordinates.py`、`src/utils/yaw_continuity.py`、`src/LunaPre/{ball,field,state}.py`、`src/strategy_trace.py` |
 | 1.Perception | 相机采集、视觉后端、检测/融合、场地线定位、位姿校验、裁判盒语义 | Base、Perception | `src/vision_utils/`、`src/LunaPre/{sensor,vision_link,referee}.py` |
 | 2.WorldModel | 只读世界快照：位姿、球、球门、队友、裁判、运动闸门；不持有技能、不下发命令 | Base、Perception、WorldModel | `src/LunaPre/{world_state,positions,peer_view}.py`、`LunaPre/{enemy_tracker,goal_orientation}.py` |
 | 3.Decision | 决策：读世界快照，选择技能/分支；当前主策略与 MLP 策略入口 | Base、Perception 语义接口、WorldModel、Decision、Skills | `src/Lsh-Macau.py`、`src/MLPStrategy.py`、`src/mlp/` |
 | 4.Skills | 可复用动作与几何：锁球、绕球转、导航、射门、拦截、防守等，接收注入的观测/命令接口 | Base、Perception 语义接口、WorldModel、Skills | `src/skills/`、`src/LunaPre/strategy_tools.py` |
-| 5.Actuation | 执行适配：LINK 通信、外设、底盘混控与限幅、Bits 驱动、运动闸门、托管 UART 客户端/服务端 | Base、Actuation | `src/LunaPre/{communication,peripherals}.py`、`src/LunaPre/motion/`、`src/utils/{IceLoongBits,motion_gate,uart_client,uart_service}.py` |
+| 5.Actuation | 执行适配：LINK 通信、外设、底盘混控与限幅、Bits 驱动与 USART1 编解码、运动闸门、托管 UART 客户端/服务端 | Base、Actuation | `src/LunaPre/{communication,peripherals}.py`、`src/LunaPre/motion/`、`src/utils/{IceLoongBits,iceloong_protocol,motion_gate,uart_client,uart_service}.py` |
 | Composition | 读 `RoboInfo.Bit` 选择 SIM/IL 后端，构造硬件对象，注册 providers，装配技能 | Base、Perception、WorldModel、Skills、Actuation（不反向依赖 Decision） | `src/LunaPre/__init__.py`、`src/LunaPre/runtime.py` |
 | Tools | 面板、诊断、函数时间线复盘、链路/速度/追踪基准、策略启动入口等独立入口 | 所有层 + Tools | `src/control_panel.py`、`trace_panel.py`、`src/diagnose.py`、`src/tools/`（含 `xel-run`、`run_strategy.py`） |
 
@@ -53,6 +53,7 @@ Perception → Base；Actuation → Base。Base 只依赖自己。
 | 规则 | 具体要求 |
 | --- | --- |
 | 禁止反向依赖 | 1.Perception / 2.WorldModel 不得 import 3.Decision / 4.Skills；5.Actuation 不得被 Decision/Skills import |
+| 新模块的层级登记 | `utils.yaw_continuity` 记 Base（与传输无关的角度校验，调用方负责拒旧样本），`utils.iceloong_protocol` 记 Actuation（USART1 编解码）；新文件必须同时加入 `MODULE_LAYERS`，否则门禁直接失败 |
 | 0.Base 只依赖自己 | `ReasonData`、`utils/coordinates`、`LunaPre/{ball,field,state}` 等不得向上 import，精确 import `LunaPre`（Composition）也会被拒 |
 | Decision/Skills 不碰驱动 | 3.Decision 与 4.Skills 不得 import `serial`、`utils.IceLoongBits`、`vision_utils.Vision`、相机后端等驱动模块 |
 | Skills 子模块不 import LunaPre | `src/skills/` 只能通过 `SkillContext` / `SkillWorld` 拿到观测与命令；唯一例外是包门面 `skills/__init__.py` 的**延迟 `import LunaPre`**（`SKILL_LIVE_HANDLE_EDGE`），只为 `from skills import *` 暴露 live handle，且只允许 `navigation`/`lockball`/`shooting`/`turn_to_with_ball`（含 `TurnTo_with_ball` 兼容别名）/`skill_assembly` 这几个名字 |
@@ -132,7 +133,7 @@ node --test web/control_panel/tests/*.mjs
 
 ### 托管模式新增的进程边界
 
-main 当前在原有直接模式之外新增了三项常驻用户服务：`xel-uart`（独占 IL 串口、唯一串口状态拥有者与授权真源）、`xel-vision`（独占四相机、提供共享视觉与位姿先验）、`xel-panel`（仅 `127.0.0.1:8080`，默认只读）。策略不再自己开串口/相机，而是在首次主线程申请时由 `xel-run` 登记、预检并争抢控制权；失效/过期/换权由服务端撤销并按约 150 ms 有效期处理。**分层 DAG 没有因此取消**：`utils.uart_client` / `uart_service` 在 5.Actuation，`utils.managed_runtime` 在 Base，`run_strategy` 属于 Tools；策略仍只走组合根公开接口。不要把“服务化”误解成 Decision 可以直接 import 驱动。控制权、安装/回滚、速度参数 token 和未验收硬件边界见[托管运行时](managed-runtime.md)；策略启动与 MLP 只读预检见其 `xel-run` 一节。
+main 当前在原有直接模式之外新增了三项常驻用户服务：`xel-uart`（独占 IL 串口、唯一串口状态拥有者与授权真源，样例单元默认 `--enable-motion`）、`xel-vision`（独占四相机、提供共享视觉与位姿先验）、`xel-panel`（`0.0.0.0:8080`，默认只读，概览页可重启/停止前两项）。策略不再自己开串口/相机，而是由 `xel-run` 或托管目录的 Python 入口登记、预检并在首次主线程输出时显式申请控制权；控制权为「显式接管 + 待恢复栈」，授权不按空闲时间过期，仅轮速/盘球两个执行轴按 `ttl_s`（默认 150 ms）归零。**分层 DAG 没有因此取消**：`utils.uart_client` / `uart_service` / `uart_control` / `uart_telemetry` 在 5.Actuation，`utils.managed_runtime` 在 Base，`run_strategy` 属于 Tools；策略仍只走组合根公开接口。不要把“服务化”误解成 Decision 可以直接 import 驱动。控制权、安装/回滚、速度参数 token 和未验收硬件边界见[托管运行时](managed-runtime.md)；策略启动与 MLP 只读预检见其 `xel-run` 一节。
 
 | 装配物 | 构造点 | 谁消费 |
 | --- | --- | --- |

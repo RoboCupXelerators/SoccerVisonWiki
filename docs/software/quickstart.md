@@ -50,7 +50,7 @@ source venv/bin/activate
 
 ### 手动最小环境
 
-不用脚本时，推荐 Python 3.12 + `requirements.txt`（本机验证 3.12.9，现场 Pi 5 venv 为 3.12.3）。注意部分 Jetson venv 仍是 3.10.12（见 `Software/deploy/systemd/README.md`），遇到语法/依赖差异以目标机 venv 为准：
+不用脚本时，推荐 Python 3.12 + `requirements.txt`（本机验证 3.12.9，现场 Pi 5 venv 为 3.12.3）。注意部分 Jetson venv 仍是 3.10.12（见 `Software/deploy/systemd/README.md`），遇到语法/依赖差异以目标机 venv 为准。CI 从 2026-12-29 起在 **Python 3.11 与 3.12** 上跑离线测试（`598f63b`）：
 
 ```bash
 python3 -m venv venv
@@ -125,11 +125,11 @@ cd src && python Lsh-Macau.py
 已安装托管服务时，在机器人上用 `xel-run` 启动/切换策略，可以让串口、视觉和面板保持常驻：
 
 ```bash
-xel-run Lsh-Macau.py            # 新策略登记会撤销旧策略授权，不恢复上一个策略
+xel-run Lsh-Macau.py            # 新进程登记后首拍显式申请接管；被替换的旧策略进入待恢复栈，不会收到 SIGTERM
 xel-run MLPStrategy.py          # 需要合同 5.3.0 权重（XEL_MLP_MODEL 或默认路径）；缺权重不会启动
 ```
 
-`MLPStrategy.py` 的 `STRATEGY_PREFLIGHT = "mlp-policy"` 会在 import/登记前只读检查权重；失败时旧策略仍保留授权。不要同时混用 `xel-run`、旧 systemd 策略服务和直接启动脚本。
+`MLPStrategy.py` 的 `STRATEGY_PREFLIGHT = "mlp-policy"` 会在 import/登记前只读检查权重；失败时旧策略仍保留授权。托管单元样例默认 `xel-uart --enable-motion`、`xel-panel` 监听 `0.0.0.0:8080`；控制权/恢复栈与面板「拿回控制权」见[托管运行时](managed-runtime.md)。不要同时混用 `xel-run`、旧 systemd 策略服务和直接启动脚本。
 
 ### 4. 启动控制面板
 
@@ -246,7 +246,7 @@ node --test web/control_panel/tests/*.mjs
 | `strategy_trace` CLI | 列出/查看/导出/导入运行档案（不在的 `tools.review` 已过时） | `cd src && python -m strategy_trace show <RUN_ID> --limit 50`；`python -m strategy_trace --help` |
 
 !!! note "本机与实车结果会不同"
-    旧页面记录的 `1066 passed` / `1082 passed` 来自更早的 Pi 5 分支提交，不能当成本地 main（`2c50e45`）或本次文档更新的重跑结果。测试是否通过看当前命令的 failed 与 skipped 原因；缺 `scipy`/`viztracer`/`torch` 时可能跳过对应项。函数时间线专项见[策略追踪页](strategy-trace.md)，MLP 5.3 专项见[MLP 连续策略](modules/mlp.md)。
+    旧页面记录的 `1066 passed` / `1082 passed` 来自更早的 Pi 5 分支提交，不能当成本地 main（`58e9900`）或本次文档更新的重跑结果。测试是否通过看当前命令的 failed 与 skipped 原因；缺 `scipy`/`viztracer`/`torch` 时可能跳过对应项。函数时间线专项见[策略追踪页](strategy-trace.md)，MLP 5.3 专项见[MLP 连续策略](modules/mlp.md)。
 
 ## 常见启动错误
 
@@ -260,6 +260,8 @@ node --test web/control_panel/tests/*.mjs
 | 面板和策略互相抢串口/相机 | 两套进程同时初始化运行时 | 同一时间只留一套；离线复盘用 `--no-runtime --no-vision` 启动面板 |
 | `config.json` 变短 / 自定义键消失 | 精简落盘：只保留与默认值不同的键，模板外键会被清掉 | 这是预期行为；自定义键先加入 `DEFAULT_CONFIG`，升级前备份 `src/ReasonData/data/` |
 | 场地系命令被拒 | `IsFieldIMUReady()`/`GetYaw()` 未就绪、位姿门限未通过 | 等 IMU/定位就绪；检查 `Sensor` 日志与 `PoseSource` |
+| 串口一开就报 CRC/长度/`BoardError` 或握手失败 | 上位机已是 USART1 协议（`Electronic-Design 61ac378`）而主板固件是旧版，或波特率不对 | 确认 `460800 8N1`；把主板固件与上位机同步切换，旧 `7d1f986` 固件不兼容当前 `main` |
+| 球门颜色为空 / 一直 `POSE_NOT_FOUND` | Tuna 同帧原图判色证据不足；或 `Sensor.heading_recovery_pending` | 换角度/补光看门；航向恢复要回原位同向或连续 0.8 s 一致，恢复前不会出脚 |
 
 ## 下一步
 
@@ -271,4 +273,4 @@ node --test web/control_panel/tests/*.mjs
 - 想排查现场问题：[调试与排障](debugging.md)、[控制面板](modules/panels.md)
 - 想部署/发布：[运维与发布](operations.md)、[版本记录](changelog.md)
 
-参考源：`Software/GETTING_STARTED.md`、`Software/README.md`、`Software/scripts/setup_env_auto.sh`、`Software/deploy/`、`Software/新人成员连接与运行指南.md`、`Software/docs/releases/v9.0.0-rc.1-usage.md`。
+参考源：`Software/README.md`（默认中文，英文版 `README.en.md`）、`Software/GETTING_STARTED.md`、`Software/scripts/setup_env_auto.sh`、`Software/deploy/`、`Software/新人成员连接与运行指南.md`、`Software/docs/releases/v9.0.0-rc.1-usage.md`。

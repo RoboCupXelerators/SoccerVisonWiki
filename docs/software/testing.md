@@ -3,7 +3,7 @@
 这套测试体系分四挡：**静态门禁**证明分层与依赖方向没有被破坏，**单元/集成测试**证明契约与时序分支，**前端 `node --test`** 证明面板逻辑，**模拟器与实机验收**证明机器人在世界上真的按预期动。前两挡在任意开发机可跑，后两挡必须绑定 Unity、树莓派/Jetson 或整机环境。本页给命令、预期量级和提交前检查清单。
 
 !!! note "预期数字是「量级」不是承诺"
-    各版本发布说明里的 `passed` / `skipped` 数量会随分支、依赖和硬件变化。本页表格保留分支/版本的**历史记录**，其中 `1066 passed` / `1082 passed` 是 12 月中旬之前 Pi 5 分支提交说明的数字，不是本地 main `2c50e45` 或本次 Wiki 更新的重跑结果。判断是否通过看 **failed 为 0** 和 `skipped` 的原因，不要拿旧版本的精确数字卡当前分支。
+    各版本发布说明里的 `passed` / `skipped` 数量会随分支、依赖和硬件变化。本页表格保留分支/版本的**历史记录**，其中 `1066 passed` / `1082 passed` 是 12 月中旬之前 Pi 5 分支提交说明的数字，不是本地 main `58e9900` 或本次 Wiki 更新的重跑结果。判断是否通过看 **failed 为 0** 和 `skipped` 的原因，不要拿旧版本的精确数字卡当前分支。
 
 ## 测试分层
 
@@ -209,6 +209,8 @@ python -m src.utils.XeleratorSceneControl set_ball --x 55 --y 35
 | 端口绑定类（UDP/HTTP） | 需允许本地端口绑定 | — | ✅ |
 | Unity 闭环、运动响应、弹射 | — | ✅ | 真机对照另行 |
 | 连续运行/温度/内存 | — | — | ✅ |
+
+CI（`.github/workflows/ci.yml`）从 2026-12-29 起在 **Python 3.11 与 3.12** 两个版本上跑离线测试（`598f63b`）；新增模块 `utils/iceloong_protocol.py`、`utils/yaw_continuity.py` 等都要先登记进 `test_architecture_layers.py` 的 `MODULE_LAYERS`，否则门禁直接失败。本轮新增的专项用例集中在：USART1 协议与 PTY 夹具（`test_iceloong_bits_protocol.py`、`test_uart_pty.py`、`test_uart_integrity.py`）、航向恢复与镜像（`test_pose_inf_heading.py`、`test_pose_eskf_faults.py`、`test_guard_pose_sample_127.py`）、球门判色与投影融合（`test_tuna_trt_adaptive.py`、`test_ipm_enhancements.py`、`test_ball_range_conflict.py`）、锁球与绕球（`test_lockball_orbit_turn.py`）、状态灯与托管控制权（`test_uart_first_acquire_retry.py`、`test_control_panel_vision_only_pose.py`）。
 
 ## 提交前 checklist
 

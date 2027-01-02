@@ -3,7 +3,43 @@
 Software 仓库采用 **Keep a Changelog 1.1.0 + SemVer 2.0.0**：`CHANGELOG.md` 记录所有正式版与明确标注的分支预发布，`docs/releases/` 存每个版本的发布说明与使用指南。本页按版本线整理每个版本的 2–4 条重点、当前五层架构预发布（`v9.0.0-rc.1`）的破坏性变化，以及 2026 年 9–10 月的阶段更新摘要，最后说明怎么读、怎么新增一条版本记录。
 
 !!! warning "版本线不能跨分支直接比较"
-    `v9.0.0-rc.1` 来自 `refactor/pi5-jetson-architecture` 分支；`v8.2.0-rc.1` 是 `fix/acceptance-20261101` 验收分支的预发布，两者**互不为祖先**。旧 `fix/turn-with-ball-pi5` 的 README 验证数字也不是任何 release tag 的验收结论。本 Wiki 以 `main@2c50e45`（2026-12-21）为基线，另外收录 philia 的 `feat/navigation-follow-expression@c9f749a`（本地 cherry-pick `1aaa8d9`）未合并功能；两段分开列出。引用版本结论前先确认分支和 tag。
+    `v9.0.0-rc.1` 来自 `refactor/pi5-jetson-architecture` 分支；`v8.2.0-rc.1` 是 `fix/acceptance-20261101` 验收分支的预发布，两者**互不为祖先**。旧 `fix/turn-with-ball-pi5` 的 README 验证数字也不是任何 release tag 的验收结论。本 Wiki 以 `main@58e9900`（2027-01-01）为基线，另外收录 philia 的 `feat/navigation-follow-expression@c9f749a`（本地 cherry-pick `1aaa8d9`）未合并功能；两段分开列出。引用版本结论前先确认分支和 tag。
+
+## main 开发线摘要（2026-12-25 → 2027-01-01，`58e9900`）
+
+依旧**没有新版本 tag**；`Software/CHANGELOG.md` 仍记在 `[Unreleased]`。这一段以“换协议 + 去开环倍率 + 视觉/定位对齐”为主，改动集中在赛场行为，验收几乎全部来自离线单测。
+
+| 主题 | 变更 | 验证/边界 |
+|---|---|---|
+| 串口协议换 USART1（`f4c3825`、`7306d35`、`151824b`） | 新编解码层 `src/utils/iceloong_protocol.py` 对齐 `Electronic-Design 61ac378`：帧 = 类型 + 长度 + `seq` + TLV 载荷 + CRC-16/CCITT-FALSE，长度 2..244；`HAND_SHAKE` 必须单独发；应答按请求顺序校验并回显同一 `seq`，错误帧给 `BoardError(code, offset)`；Python 侧元组仍用 `cmd \| 0x80` 标签。超时的 `KICK`/`RESET_POSE` 绝不重放；POSIX `tcflush` 断连走串口故障重连路径 | 单测与 PTY 夹具；未在真固件上做兼容验收，上下位机必须同批切换。详见[上下位机通信](modules/communication.md) |
+| 主板状态灯与 PAGE 键（`1ac46e5`、`62f3546`、`1b78040`、`5edeb45`） | 串口所有者自动驱动 `0x0F` 点阵：绿 `O` 呼吸=集线器在线且定位正常，红 `C`=CameraHub/四路帧或识别帧 >0.5 s 无新帧，蓝 `L`=定位无效/原始三元组重复 0.5 s/场外 30 cm，红蓝交替=两者同时；PAGE（`0x0E` 读后清零）奇数次关闭、偶数次开启；`state.status_led_enabled`、`state.led_ack` 可查；`ShootBall(kick_time_ms)` / `peripheral.showLED` 沿用 | 只在源码与离线测试核对，未在比赛机器上看实际灯效；蓝灯不能发现“雷达停转但惯导仍在更新”的情况 |
+| 速度：直接物理轮端 RPM（`e720762`、`58e9900`） | 取消开环 1.3 倍率与 `Chassis.YawRateScale`，`vx/vy/wz` 按轮半径 `r` 与底盘半径 `R` 直接换算（纯前进 `\|vx\|×60/(2πr)`，纯转向 `\|wz\|×R/(6r)` RPM）；首次读旧配置会备份 `cfg.cache.json` 并删掉失效项；Eleos IL 开环另有 `use_eleos_open_loop()` 参数档（MLP/Pos2Pos/LockBallSlip/Lsh-Macau） | 迁移表与换算只是稳态估算，混合运动仍受转向降速/斜坡/上限影响；Eleos 新参数基于取消倍率前的响应推算，**未做真车复测** |
+| 视觉后端与球门判色（`56b95f2`、`4399f5a`、`36c1663`） | Jetson `TunaIntelligence` 默认 `ArisuModel_v2.2n.engine`（480×640、batch 4、FP16、内置 NMS；1.2s/2.0n/2.1n 配置迁移）；球门颜色改由同帧原图 `goal_color.confirm_goal_color` 确认，证据不足发布空结果；球宽与上切线矛盾时不再当成遮挡 | 模型只给字节数/SHA-256 与构建环境（Philia Orin Nano Super、TensorRT 10.3.0.30、CUDA 12.5），无新精度/召回数字 |
+| 视觉与位姿对齐（`7f7a0be`、`8da1465`、`bb9b3a5`、`b57d192`） | 球投影按采集时间在 `GetPoseAt` 的单调位姿历史里插值（`Calibration/BallPoseDelayMs.txt` 可选 0–100 ms，默认 0，不改变观测新鲜度）；多相机同时刻未裁剪观测按方差融合；子像素球心保留、横向运动模糊不再把距离拉短；`GoalBBoxUpdate` 与原始诊断同批原子发布，面板拿到原始球坐标与四路 letterbox 坐标 | 单测 + `test_ipm_enhancements`；未做真机标定复核，`BallPoseDelayMs` 默认 0 表示未校准 |
+| 定位与航向恢复（#120、#126、#127、#130/#131、#113、#109） | 新增 `utils/yaw_continuity.py` 的 `YawContinuityGate`：相差 ≥150° 的航向要连续 0.8 s 一致才改认；丢位姿后的残余镜像必须“回到原位且同向”才算恢复，恢复未决时 `GetPose()` 返回 `None` 且不把原始航向当视觉先验；航向重复 0.5 s 只判“疑似冻结”，已确认裁判停车时不再误判 ESKF 停摆；航向来自同源 IMU 时视觉位姿不再自证；导航与推算诊断共用同一速度上限 | 单测覆盖 post-gap、vision-only、referee stop；真机雷达停转/镜像尚未验收。详见[运动控制](modules/control.md)、[视觉与定位](modules/perception.md) |
+| 锁球、带球转向与面板（#148、#109、#114/#116/#118） | LockBall 加入 `vx ≤ sqrt(v_end² + 2a·dist)` 刹车曲线、偏心限速、腮部退让、`HOLD_INDEX_RATIO=0.55` 与实时空载基线；`orbit_turn` 消除慢速瞄准死区与前漂；`LockBallSlip` 用曝光后转角重排追球历史、横移限幅；托管新增 `strategy_retry_pending`（首次 selected acquire 遇 `stop_unconfirmed`/`referee_locked` 可保留待申请）、面板状态栏区分裁判锁定与“未持权”、手控 token 瞬时错误死锁修复；`xel-run` 在 MLP 预检前声明策略入口以恢复默认运行档案（#96） | 参数来自 Eleos 实车遥测和 10 轮扫描，多数未再上车；平台相关只到单测与 `web/control_panel` 前端测试 |
+| 文档与 CI | `README.md` 默认中文（英文版单独文件，`2db86bd`、`ba1b193`）；CI 在 Python 3.11 和 3.12 跑离线测试（`598f63b`）；速度换算与 Eleos 策略参数写进 `docs/SPEED_PROFILE.md` | 文档改动不影响运行时；CI 只跑离线用例 |
+
+快速入口：[上下位机通信](modules/communication.md) · [托管运行时](managed-runtime.md) · [速度曲线与速度参数](speed-profile.md) · [视觉与定位](modules/perception.md) · [技能层](modules/skills.md) · [控制面板](modules/panels.md)。
+
+## main 开发线摘要（2026-12-24 → 2026-12-25，`2e74ed5`）
+
+这段改动同样**没有新版本 tag**；`Software` 的 `CHANGELOG.md` 仍把这些放在 `[Unreleased]`。
+
+| 主题 | 变更 | 验证/边界 |
+|---|---|---|
+| 托管串口控制权：显式接管 + 待恢复栈（#90，12-25） | 授权不再按空闲时间过期，仅轮速/盘球轴仍 `ttl_s=150 ms`；`select_strategy` 只登记不换权，显式 `acquire` 在停车 ACK 后接管并把前任压栈；不再按启动 tick/连接号排序、不发 SIGTERM；面板被接管保留启用状态和令牌并可「拿回控制权」；安全撤权清空待恢复栈 | 单测覆盖接管/恢复/失效；台架物理停车验收仍待补。详见[托管运行时](managed-runtime.md) |
+| 串口掉线/裁判锁定自动恢复；掉线提示与遥测 | 同一策略持权时因 `serial_lost`/`health_fault`/`control_ack_stale`/`drive_failed`/`client_disconnected`/`referee_locked` 失权，条件恢复且无人接管会自动重新登记（车会自己重新动）；`UsbWatch` 报出摄像头/CH340/hub 掉线，视觉快照 `hailo` 字段报掉线/重连/恢复；Hailo 关闭卡死 3 s 退出视觉进程、重扫失败立刻重绑 host；`xel-uart` 写 24 h 滚动遥测 `log/uart/` | 串口恢复、USB/Hailo 提示均只在假设备/单测验证；真 Hailo 与拔线场景未验收 |
+| 托管单元默认值与面板 | `xel-uart` 样例默认 `--enable-motion`；`xel-panel` 默认监听 `0.0.0.0:8080`（局域网/可改回 loopback）；概览页新增 `xel-vision`/`xel-uart` 重启/停止（`GET /api/services`、`POST /api/services/<id>/<restart|stop>`）；直连 Python 策略在托管 socket 存在时自动接入并登记 | 面板无网络身份认证，仅供可信网络；服务控件仅在托管运行模式可用 |
+| 视觉模型与数据 | Jetson `TunaIntelligence` 默认升级到 `ArisuModel_v2.0n.engine`（480×640、batch 4、FP16、内置 NMS），旧 1.2s TensorRT 文件移出仓库；数据集录制修复持续写入（#102），新增 `DatasetRecordStrategyOnly` 只在策略持权时录；SY 仿真视觉按相机独立取流（#104） | 模型数字见 Skemma 12-24 记录，未做精度/召回验收；策略所有权门控未在真机长跑 |
+| 通信与队友链路 | 托管面板用只读 `PassiveTeamLink` 恢复 `PeerOnline`/队友位姿，`peer_link.connected` 区分「已配对」与「在线」；托管自动心跳遇策略 `LINK_SEND` 让出一个周期；定位丢失/镜像广播未知位置 `0xFF*4`（#101）；串口裁判半行不丢 STOP（#106） | 依赖 ESP32 配对状态与 LINK 快照；单测与直连/托管平价测试通过 |
+| 技能、MLP 与面板安全 | 带球转向（#109，未上真车）：每拍续发盘球功率、6° 偏差恢复修正、停车锁存过期、出脚提前量用 0.1 s 航向差；`Dribble(1.0)` 改为满功率；只看到球门框也算前方遮挡（#105）；面板追球测试/盘球标定须先启用手控（#103），删除从不写数据的 `/api/recording/*`、`/api/sessions*`（#107）；MLP 执行器转向上限 180→360 °/s，`HEADING_RANGE_DEG` 60→120，契约哈希改变需重训 | MLP 旧权重被拒；带球转向清单标注未上真车；盘球标定需重做 |
+| 运行时与清理 | `managed_runtime.uart_socket_path()` 在默认 socket 存活时自动接入 `xel-uart`（含交互式 `from LunaPre import *`）；直连冲突给出可执行提示；删除 `configs/` 快照目录；`xel-run` 启动的任意目录策略自动录运行档案（`status` 分 `completed`/`interrupted`/`crashed`）；托管策略档案新增 `MotionPermission.*`/`UartService.<op>` 事件；追踪调用栈按文件名缓存（x86 容器事件 P95 增量 2.649→0.518 ms） | 新追踪基准未在目标机复测；`main` 合并后在 macOS SIM 跑 837 通过/13 跳过 |
+
+快速入口：[托管运行时](managed-runtime.md) · [策略追踪与函数时间线](strategy-trace.md) · [视觉与定位](modules/perception.md) · [控制面板](modules/panels.md) · [MLP 连续策略](modules/mlp.md) · [上下位机通信](modules/communication.md)。
+
+!!! note "API 数据的来源"
+    `docs/api/api_data.json` 是**混合快照**（2027-01-02 重建，`source.commit=58e9900`，304 个符号）：主体由 `main@58e9900` 生成；`FollowExpression`、`StopFollowExpression`、`compile_path_expression`、`Navigation._abort_follow` 4 个符号只存在于 philia 的 `feat/navigation-follow-expression@c9f749a`（本地 cherry-pick `1aaa8d9`），按原样保留并单独标注 `source.commit=1aaa8d9`；`Peripherals.ShootBall`、`Peripherals.showLED`、`IceLoongBits.{Kick,SetKickPowerLevel,SetKickTimeMs,ShowAscii}`、`XeleratorSimBits.Kick`、`uart_client.{kick,show_ascii}` 带 `source.commit=e1395785` 与 `bound_interface=true`，页面会提示“请使用已装配对象”。**不要整文件直接覆盖**：直接用 `tools/build_api_data.py --software ../Software` 会丢掉分支的 4 个符号与 `uart_client.{kick,show_ascii}` 两个覆盖页（`docs-check` 工作流会校验这两个页面），要重生成时请把保留项合并回去。
 
 ## main 开发线摘要（2026-12-13 → 2026-12-21，`2c50e45`）
 
@@ -12,7 +48,7 @@ Software 仓库采用 **Keep a Changelog 1.1.0 + SemVer 2.0.0**：`CHANGELOG.md`
 | 主题 | 变更 | 验证/边界 |
 |---|---|---|
 | 策略追踪：函数时间线（#96） | `strategy_trace` 两入口共用开关解析；`Trace.Enabled=true` 默认只记事件，`Native=false`、`NativeArgs=false`；Native 用 VizTracer 1.1.1 原装 Perfetto v52；左侧雷达轨迹与右侧函数区间双向定位；新增 `navigation_calls(events, metadata)` 按显式 `cause_id` 复盘事件-only 的 `Pos2Pos`/`velocity_guard`；运行中 checkpoint 只登记并等 step 边界 | Skemma 固定合成球轨迹实测（2026-12-17）：仅事件 P95 3.737 ms vs 关闭 3.313 ms；Native 无参数 P95 6.726 ms；Native 含参数 P50 26.080 ms、超期 100%；不够独立实机验收。详见[策略追踪](strategy-trace.md) |
-| 托管运行时与服务（#90） | `xel-uart` / `xel-vision` / `xel-panel` 三项用户服务；`xel-run` 预检、登记和切换策略；150 ms 授权/有效期，新策略优先，手控 token 分页；MLP `STRATEGY_PREFLIGHT="mlp-policy"` 在 import 前只读校验 5.3 权重 | 有只读/归零应答和四相机并跑记录；失联/强杀/裁判锁定/拔线的最终物理停车仍需台架独立验收。详见[托管运行时](managed-runtime.md) |
+| 托管运行时与服务（#90） | `xel-uart` / `xel-vision` / `xel-panel` 三项用户服务；`xel-run` 预检、登记和切换策略；当时为 150 ms 授权/有效期、新策略优先（**12-25 已改为显式接管 + 待恢复栈，见上节**）；手控 token 分页；MLP `STRATEGY_PREFLIGHT="mlp-policy"` 在 import 前只读校验 5.3 权重 | 有只读/归零应答和四相机并跑记录；失联/强杀/裁判锁定/拔线的最终物理停车仍需台架独立验收。详见[托管运行时](managed-runtime.md) |
 | 速度曲线与参数（#20） | 默认只来自 `DEFAULT_CONFIG`，类型/单位/域统一校验；`Car` 私有 COW 参数快照；预览/应用 API 与只读 `GetVelocityDiagnostics()`；轮速上限/转向降速/饱和/斜率等统一 | Orin Nano Super 上诊断/预览 p99 低于 0.5 ms 预算（函数调用计时，不含网络/绘制/物理）。详见[速度曲线与速度参数](speed-profile.md) |
 | 连续 MLP 5.0 → 5.3 | 合同升到 **5.3.0**：108 维当前观测 + 五个 114 维时间槽 + 6 位动作掩码，匿名三底盘集合编码、历史对齐、ESP32 队友观测/共享球/传球要球；动作从 4 模式离散技能改为连续运动 + 盘球/踢球请求 | 仓库不附带权重，缺权重直接失败；测试是随机权重/模拟执行器，不证明比赛能力。详见[MLP 连续策略](modules/mlp.md) |
 | 视觉/模型导出（#95） | 新增 TensorRT 静态 FP16 引擎导出/验证、Torch/CUDA 回退覆盖、实拍校准与延迟/精度记录 | 数字只对相应模型、输入、设备和校准集成立；须按目标机重测。见本地 `docs/reviews/issue95-vision.md` |

@@ -104,8 +104,11 @@ def RobotVelocity(self):
 | 2 | 位姿是否有效 | `/api/state` 的 `robot_pose_valid`；`WorldState.pose` 的 `valid` / `pose_dead` / `source`；首次采样可能返回 `POSE_NOT_FOUND`，连续采 2–3 次再判断 |
 | 3 | 是否在禁区/被护栏限速 | 面板雷达与禁区几何；执行分支里的 `restricted_recovery` |
 | 4 | 输出有没有下发 | 策略档案本拍的事件与函数时间线：许可、`RobotMoveVector` 请求、`velocity_guard` 裁剪和底层返回；四条速度线见[速度曲线与速度参数](speed-profile.md) |
-| 5 | 串口/端口是否被占 | 模拟器机器人 1 命令端口 `20001` 是否被占；`lsof -i :20001`；面板会停掉占串口的策略 |
-| 6 | 配置后端是否匹配 | `RoboInfo.Bit` 是 `IL` 还是 `SIM`；`config.json` 与固件协议是否配套 |
+| 5 | 托管模式谁持有控制权 | `/api/state` 的 `owner`、`suspended_owners`、`strategy_pending`、`strategy_retry_pending`、`last_revoke_reason`；策略档案的 `MotionPermission.*` 与 `UartService.<op>` 事件及 `permission_reason`，见[命令为什么没有生效](strategy-trace.md#托管运行时命令为什么没有生效) |
+| 6 | 串口/端口是否被占 | 模拟器机器人 1 命令端口 `20001` 是否被占；`lsof -i :20001`；面板会停掉占串口的策略；有托管服务时不要把直连脚本混跑 |
+| 7 | 配置后端是否匹配 | `RoboInfo.Bit` 是 `IL` 还是 `SIM`；`config.json` 与固件协议是否配套 |
+| 8 | 串口协议是否配套 | 新上位机配旧固件（`Electronic-Design 61ac378` 之前）会一直 CRC/握手失败；看日志 `BoardError(code, offset)`/CRC 错；上位机与固件必须同批切换 |
+| 9 | 是不是被 post-gap 航向恢复挡住 | `Sensor.heading_recovery_pending`、`pose_mode_reason=post_gap_yaw_jump`；恢复未决时 `GetPose()` 返回 `None`，导航不会按旧坐标闭环 |
 
 ### 有球却判丢球 / 丢球
 
@@ -140,9 +143,14 @@ def RobotVelocity(self):
 | --- | --- |
 | 检测框位置对不上 | 640×640 补边后的检测 y 不是 640×480 的像素 y：`raw_y = det_y - 80`（640×480 输入）；先映射回原图再裁图验证 |
 | 跑久了「视觉坏了」 | 是否两套视觉抢相机/GPU；单路掉帧后 batch 是否补齐到 4 |
+| 终端报「Hailo 掉线 / 正在重连 / 已恢复」 | 快照 `hailo.state`/`hailo.reason`、`xel-vision` 重启记录；恢复顺序是先重扫 PCIe、失败立刻重绑 host、3 s 关不掉旧连接则退出进程由 systemd 1 s 拉起；只在假设备上验证过 |
+| 终端报「USB 掉线」或「USB 没接上」 | 日志里的设备名（哪路摄像头 / CH340 / 摄像头 hub）与断开时长、`lsusb`；提示只报告不重连 |
 | 某一路相机消失 | USB 重枚举导致 `/dev/videoN` 变化；用 `by-path` / `by-id` 稳定路径并在 `Vision.CameraDevices` 显式配置 |
 | 观测过期仍被当有效 | 查视觉结果时间戳与新鲜度门限；`test_vision_stale_results` 覆盖此类回归 |
 | 球门距离明显偏近 | 地面单应远距离外推不可信；雷达与球门表使用几何门位，视觉只保留遮挡扇区/检测框 |
+| 球门颜色突然全空 | 同帧原图色块证据不足（`goal_color.confirm_goal_color` 返回 `None`）；换角度/补光，别绕过颜色确认 |
+| 球位比实车偏近（横向运动时） | 旧版横向模糊会把球宽拉大；确认含 `36c1663`/`7f7a0be`，再看 `sigma_cm` |
+| 球坐标整体滞后/超前 | 位姿未按采集时刻对齐或 `Calibration/BallPoseDelayMs.txt` 填错；默认 0 表示未校准 |
 
 ### 定位漂移
 
@@ -153,6 +161,8 @@ def RobotVelocity(self):
 | 场地 180° 对称 | 没有先验且无可跟踪解时视觉定位会拒绝输出；先验航向用于区分 180° |
 | 下位机单帧跳变 | 超过 `15 cm` 的跳变若视觉不支持新值，保持上一可信值 |
 | 视觉修正开关 | `VisionPoseCorrection` 默认关闭；航向从不被视觉修改，运动控制直接读 IMU |
+| 航向镜像/丢位姿后恢复不了 | 看 `heading_recovery_pending`、`vision_heading_conflict`、`_pose_gap_pending`；恢复要求回到原位同向或候选连续 0.8 s 一致（`YawContinuityGate`），期间 `GetPose()` 为 `None` 且不喂视觉先验 |
+| 裁判已 STOP 却报定位冻结 | 旧版把三元组重复直接当 ESKF 停摆；现只有未确认停车才算 `stall`，恢复要两次不同新更新（#113） |
 
 验证工具：`Tools/calibration_check/rotate_in_place.py` 原地转圈，对比 `vision_pose` 与下位机位姿；`Tools/field_acceptance/vision_pose_check.py` 通过面板 HTTP 接口统计有效率、抖动与单帧跳变。更完整的现场教训见团队日志中「标定和测距」一节。
 

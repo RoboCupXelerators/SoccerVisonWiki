@@ -1,6 +1,6 @@
 # MLP 连续策略（合同 5.3.0）
 
-> 本页按本地 `Software` 的 `src/mlp/README.md`、`src/mlp/contracts.py`、`inference.py`、`controller.py`、`skill_executor.py` 与 `src/MLPStrategy.py` 重写（实核提交 `2c50e45`，2026-12-21）。
+> 本页按本地 `Software` 的 `src/mlp/README.md`、`src/mlp/contracts.py`、`inference.py`、`controller.py`、`skill_executor.py` 与 `src/MLPStrategy.py` 重写（实核提交 `58e9900`，2027-01-01）。
 > **当前主线的 MLP 已不是旧的“4 模式 + 4 个高层技能”。** 它是 5.3.0 的**连续中层策略**：输入当前与五个历史观测，直接输出机体系前后/左平移、航向修正、近球辅助和盘球/踢球请求；全链路仍受原有导航、裁判和速度护栏约束。
 
 !!! warning "以代码合同为准，旧页和旧 README 已过时"
@@ -34,7 +34,7 @@
 | `FRAME_DIM` | `125` | 实体池化后的当前帧 |
 | `ENTITY_WIDTH` / `TEMPORAL_WIDTH` | `16` / `48` | 每个匿名底盘编码宽度 / 每个历史槽时序编码宽度 |
 | `MAX_SPEED_MPS` | `2.5` | 机体系平移速度上限（还受轮速/护栏约束） |
-| `HEADING_RANGE_DEG` | `60.0` | 决策目标相对当前航向最大偏移 |
+| `HEADING_RANGE_DEG` | `120.0` | 决策目标相对当前航向最大偏移（2026-12-25 由 60° 放宽，转向满量程 360°/s） |
 | `CONT_ACTION_DIM` | `4` | 四个连续动作字段；另有盘球/踢球两个二值请求 |
 | `ACTION_NAMES` | `forward`, `left`, `heading_delta`, `capture_assist`, `dribble`, `shoot` | 六维动作与 `bool[6]` action mask 的顺序 |
 
@@ -72,7 +72,7 @@
 | 字段 | 网络输出 | 执行解释 |
 |---|---|---|
 | `forward`, `left` | 前/左两块经 tanh 后裁剪 | 合模长超过 1 时按 1 归一，再乘 `MAX_SPEED_MPS=2.5` m/s；实际下发还经轮速上限、斜率、导航护栏 |
-| `heading_delta` | tanh，∈[-1,1] | 动作开始时把目标航向设为 `当前 yaw + 60° × heading_delta`；执行端每拍按 3×角误差（限 ±180 °/s）闭环跟踪，不是每次直接下发开环角速度 |
+| `heading_delta` | tanh，∈[-1,1] | 动作开始时把目标航向设为 `当前 yaw + 120° × heading_delta`；执行端每拍按 3×角误差（限 **±360 °/s**）闭环跟踪，不是每次直接下发开环角速度 |
 | `capture_assist` | `(tanh+1)/2`，∈[0,1] | 仅近球且 mask 允许时启用，按球横向偏差给出最多 ±0.2 m/s 的修正；随后仍一起归一化/进护栏，不能绕过安全限制 |
 | `dribble` | logit >0 为真 | 需 `dribbler` 能力与 mask；执行器用固定 `0.45` 功率请求盘球；不允许时报告 rejected |
 | `shoot` | logit >0 为真 | 仅当面向对方半场 ±80°、执行器有射门能力且 `memory.ball_seated` 时才允许；一次决策最多出脚一次，最小间隔 0.20 s，后续保持拍不重射 |
@@ -125,6 +125,13 @@ report = controller.act(action)
 | 导出 | 训练侧按 `inference.SHAPES` 通过 `save_npz_policy(path, weights)` 写入 CPU float32 数组；`head.weight`/`head.bias` 按六动作顺序合并，训练专用 logit std、Critic 等不导出 |
 | 托管启动 | `xel-run MLPStrategy.py` 会在 import `LunaPre` 前做 `STRATEGY_PREFLIGHT = "mlp-policy"` 只读预检：存在性、压缩包、5.3.0/schema、形状类型、有限值、checksum；失败保留旧策略授权与运行状态 |
 | 无模型/异常 | `MLPStrategy.py` 无规则回退，缺权重直接失败；备用方式是单独运行 `Lsh-Macau.py`（不能同时抢串口） |
+| 模型路径 | 解析统一处理 `~`、相对路径与 `chdir`；预检通过后把已校验的副本固定给本次正式加载，预检后再删/替换文件不影响启动；下次预检仍从磁盘重新校验，显式 reload 清掉固定 |
+
+!!! warning "转向合同变了，旧 180 °/s 权重不能用"
+    执行器转速上限从 180 °/s 放宽到 360 °/s：转向输出满量程由 60° 改为 120°，转向输出的含义变了，**契约哈希随之改变**，按 180 °/s 训练的旧 5.3.0 权重会被加载检查拒绝，必须用新合同重训；规则策略 `Lsh-Macau` 不受影响。
+
+!!! note "Eleos 开环执行器（`58e9900`）"
+    `MLPStrategy.py` 在 `use_eleos_open_loop()` 为真（主机短名 `eleos` + IL + 速度环关闭）时改用 `EleosOpenLoopExecutor`：同样的输出定义（满量程仍是 2.5 m/s、360 °/s，目标航向仍是 ±120°），只把操控响应用的“输出斜率”改成 `_drive_mps=3.25`、`_turn_per_s=3.9` /s，并在反馈特征里反演这层映射。**合同、schema、掩码、舵机与 SIM/速度环默认值都不变**，所以不需要重训、也不影响其他机器；如果本机 `XEL_MLP_MODEL` 指向旧权重仍可加载，但训练数据是按新斜率采的才能对齐。
 
 预检不是运行时初始化保证：未被覆盖的错误仍可能发生在旧策略已被替换之后。默认路径与预检流程来自 `MLPStrategy.py` 和 `src/tools/run_strategy.py`，详见[托管运行时](../managed-runtime.md)。训练主进程只应独立读取合同；完整包和实车 worker 在 Software 内，训练参数/规模以训练仓库（VNext）文档为准，本页不编造。
 

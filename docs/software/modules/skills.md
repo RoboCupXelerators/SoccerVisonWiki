@@ -88,9 +88,9 @@ class SkillContext:                     # 观测 + 指令出口
 | `navigation.py` | `Navigation.Pos2Pos()` / `Navigate2()` / `Move2Path()` / `RestrictedArea()` | 单周期到点、带禁区路径检查的导航、路径遍历、主动脱困 |
 | `navigation.py`（**philia 分支，未合入 main**） | `Navigation.FollowExpression()` / `StopFollowExpression()` / `compile_path_expression()` | 参数曲线路径点连续前视跟踪；沿途不在采样点停车、复用既有导航安全检查；用法见[参数曲线路径点](../follow-expression.md) |
 | `navigation.py` | `move_to_path(...)` / `constrain_robot_velocity(...)` | 无硬件路径函数；运动护栏（被 runtime 注入为底盘 `VelocityGuardFunc`） |
-| `shooting.py` | `ShootingGeometry.ShootWindow()` / `CanShoot()` | 角域射门窗口、遮挡与球门几何；只计算不踢球 |
-| `lockball.py` | `LockBall.LockBallSlip()` / `FastPushChase()` | 机体系追球/锁球；返回 `True` 表示球已在嘴前 |
-| `orbit_turn.py` | `TurnController.__call__(aim_angle, speed_k, power)` | 绕球转到指定场地朝向；`TurnTo_with_ball` 是兼容别名 |
+| `shooting.py` | `ShootingGeometry.ShootWindow()` / `CanShoot()` | 角域射门窗口、遮挡与球门几何；只计算不踢球。只看到球门框、距离未知时，正前方的底盘也算遮挡（#105） |
+| `lockball.py` | `LockBall.LockBallSlip()` / `FastPushChase()` | 机体系追球/锁球；返回 `True` 表示球已在嘴前。参数集中在 `LockBallTuning`，Eleos 开环另有 `eleos_open_loop_tuning()`（见下） |
+| `orbit_turn.py` | `TurnController.__call__(aim_angle, speed_k, power)` | 绕球转到指定场地朝向；`TurnTo_with_ball` 是兼容别名。对准停车后每拍续发盘球功率，偏差超过 `TURN_RESUME_DEG=6°` 重新转；中断超过 `TURN_CONTINUITY_S` 会清掉停车锁存。慢速瞄准有死区脱困、小角不再前漂（#148） |
 | `ball_approach.py` | `drive_body` / `catch_rolling` / `compute_drive_body_cmd` | 追球速度规划、滚动球接球 |
 | `ball_combat.py` | `step_press_push` / `compute_fine_aim_twist` | 顶牛对抗、细瞄 |
 | `intercept.py` | `search_intercept` / `rolling_intercept_target` / `lead_ball` | 来球拦截点搜索与分类 |
@@ -142,6 +142,29 @@ Lsh-Macau.py 的 step()（每 20 ms 一拍）
 | 像素边线护栏 | `PureVisionCombat.apply_visual_boundary_guard` | 纯视觉定位短暂失效时的第二层保护，26/17/14 cm 三档 |
 | 踢球间隔 | `peripheral.ShootBall(min_interval_s=...)` | `Lsh-Macau` 用 0.2 s 给弹射电容充电，避免白踢 |
 | 盘球功率曲线 | `dribble_power(held_seconds, lost=...)` | 按持球时长给功率，丢球时降档 |
+
+### 带球转向与其他近期修正（#109，未上真车）
+
+- 对准后每拍续发盘球功率（托管串口 0.15 s 不续发就会把滚轮归零）；`Dribble(1.0)` 现在是满功率，
+  布尔 `True` 才映射到 0.5 的“开”，`u_shoot`/`slipsideshot` 已改写成 0.5 保持原动作。
+- “已停车”标记在中断调用 `TURN_CONTINUITY_S` 后失效，再调用会重新确认静止并停车。
+- 对准后偏差超过 6° 继续修正（原来要超过 15°，而策略 6°–10° 内就出脚，车会停着等）。
+- 倒车超时出脚后不再恢复出脚前的绕球状态；看不到球时最多续转 1.5 s，不再被延长。
+- `Lsh-Macau` 出脚提前量的转速改按最近 0.1 s（`YAW_RATE_WINDOW_S`）的航向首尾差计算，不再因航向未更新算成 0 或翻倍。
+- 定位镜像时向队友发“位置未知”而不是错误坐标；`flick_shot` 甩完球仍在嘴前超过 0.5 s 会重试（#107）。
+
+### 锁球调参与 Eleos 开环档（2026-12-29 → 2027-01-01）
+
+`LockBallTuning` 默认值来自 Eleos 实车遥测与多轮扫描（`528e5e3`、`93b8f87`、`ab989dc`、`6deed71`、`7cfba3a`、`1c0b5fd`）：
+
+- **接触刹车曲线**：`USE_SQRT_BRAKE=True`，前向速度上限 `vx ≤ sqrt(v_end² + 2a·dist)`，默认 `BRAKE_DECEL_MPS2=0.65`、`BRAKE_END_SPEED_MPS=0.20`（大于 0 表示以吃球速度切入滚轮而不是停在 `catch_x`）。
+- **偏心与腮部**：球在前方 40 cm 内按 `1 − |by|/16 cm`（下限 0.20）收前速；球卡在车头两侧腮部（`bx<8`、`6<|by|<20`）时 `0.09 m/s` 轻退让出嘴角再转正。
+- **持球判定**：`HOLD_INDEX_RATIO=0.55`（归一化受载指数）；没有 grip 标定时退回绝对 `HOLD_MARGIN_A=0.08`。`BallLoadInfo` 的“空载基线”改为滚动实时估计，不再用固定常数（`528e5e3`、`9103250`）。
+- **追球滤波**：外区单帧 >25 cm 的“鬼影”跳变要过滤（`OUTLIER_JUMP_CM=25`、确认 15 cm/0.15 s）；正后方转向有 ±180° 迟滞（进入 150°、退出 120°）；相对球速前馈减去 `ω×r` 视速度，低角速度才用；近区对准双阈值（进入 13° / 退出 5°），`pan_w` 上限 280 °/s。
+- **`LockBallSlip` 跨线稳定**（`a7eee12`）：用曝光后转角重排追球历史；横移与转向不再叠加把车头推过球线（`_limit_crossing` 只削横向分量并抵消已有漂移）；近处最终小横偏交给横移，不原地转。
+- **Eleos 开环档**：`eleos_open_loop_tuning()` 只覆盖比例/上限/刹车项（`PAN_X_KP=0.0585`、`PAN_W_KP=3.64`、`BRAKE_DECEL_MPS2=1.0985`、`LOCK_CAPTURE_SPEED=0.312` 等），阈值与距离参数不变；由 `ReasonData/skill_profile.py:use_eleos_open_loop()` 选择（主机短名 `eleos` + IL + `VelocityLoop.Enabled=false`），详见[速度曲线与速度参数](../speed-profile.md)。
+
+上述数字来自 Eleos 单机遥测与扫描，**其他机器、`v2.2n` 视觉和新的 USART1 协议下都未重新验收**；看表现不对先核对本机是不是 `eleos` 走开了开环档。
 
 技能里的错误处理原则：**不要吞掉运动拒绝**。`Pos2Pos` 无许可/无定位时返回 `False` 并停车，
 不是抛异常；如果策略把 `False` 当"继续等"，机器人会站着不动但看起来程序正常。

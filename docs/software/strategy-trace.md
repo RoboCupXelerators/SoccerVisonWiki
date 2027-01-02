@@ -1,7 +1,7 @@
 # 策略追踪与函数时间线
 
 > 这一页讲的是 **按函数走线**：机器人一拍里「场上怎么走」和「代码里执行了什么函数」现在可以互相对照。
-> 内容依据本地 `Software` 的 `docs/STRATEGY_TRACE.md` 与 `strategy_trace.py`（实核提交 `2c50e45`，2026-12-21）。
+> 内容依据本地 `Software` 的 `docs/STRATEGY_TRACE.md` 与 `strategy_trace.py`（实核提交 `58e9900`，2027-01-01）。
 
 在控制面板 **策略追踪** 页，左边是对局回放（自己、球、其他底盘的时序轨迹），右边是 **VizTracer 1.1.1 原装 Perfetto v52** 的函数调用时间线。点击左侧轨迹上的点或拖动时间轴，右侧自动定位到对应的函数区间；在右侧选中函数或时间范围，左侧也会跳回对应的轨迹时刻。两条线用同一份运行编号、同一个 tick 和同一套微秒时钟串起来，不再靠人工对表。
 
@@ -27,7 +27,7 @@ cd src
 python Lsh-Macau.py
 ```
 
-直接运行 `Lsh-Macau.py` 时会自动创建一份运行档案；导入策略作为库、运行测试、面板/视觉子进程时不自动录制。
+直接运行 `Lsh-Macau.py` 时会自动创建一份运行档案；导入策略作为库、运行测试、面板/视觉子进程时不自动录制。托管运行时用 `xel-run 任意目录/我的策略.py` 启动的脚本同样自动录制，不要求放在 `src/`，沿用同一套开关；退出时先停车并释放控制，再保存档案。`metadata.json` 的 `status` 区分 `completed`（正常结束）、`interrupted`（Ctrl+C、SIGTERM，包括被新策略替换）和 `crashed`（异常或非零退出码）。直连模式下的新增/自定义策略使用下面入口：
 
 要录函数时间线，在 `src/ReasonData/data/config.json` 加覆盖项（不要改默认 schema 之外的自造键）：
 
@@ -191,6 +191,38 @@ python -c "import json,strategy_trace as t; ev=[json.loads(l) for l in open('tes
 
 返回 `['moving']` 只表示底盘明确接受了请求，**不等于到达或真的移动**。单独的 `translating`/`turning` 也只说明请求阶段；实际位移还需要独立位置反馈。`outcome` 分类以本地 `STRATEGY_TRACE.md` 表格为准（`backend_unavailable`、`backend_error`、`constraint_rejected`、`backend_rejected`、`unknown`）。
 
+## 托管运行时：命令为什么没有生效
+
+启用 `xel-uart` 后，策略进程只把目标写进本地缓存，由后台线程发给服务端，服务端仍可能拒绝。因此 `SetMotor.sent` 和 `chassis_accepted=true` 只表示目标已交给后端，**不表示服务端已接受**。`run` / `backend` 事件的 `managed_uart` 标明本次是否为托管模式，再按下表查原因：
+
+| 事件 | 含义 |
+|---|---|
+| `decision / MotionPermission.lost` | 从允许变为不允许运动，或启动后首次检查就不允许。`reason` 是原因 |
+| `decision / MotionPermission.reason` | 仍不允许运动，但原因变了，例如先等裁判、后被新策略替换 |
+| `decision / MotionPermission.granted` | 恢复允许运动 |
+| `output / SetMotor.rejected` | 许可检查通过后授权才失效，这一拍目标没有进入后端 |
+| `UartService.<op>` | `drive`、`kick`、`acquire` 等请求的结果。`ok=false` 时 `error` 是服务端或本地的拒绝原因 |
+| `output / ShootBall.denied` | 航向恢复未决（`reason=heading_recovery_pending`）时弹射被拒；盘球与停车不受影响 |
+
+`UartService.<op>` 只在结果变化时记一条：同一错误连续出现不重复，恢复时记 `ok=true`。没有对应的失败事件，表示该操作在记录期间没有被拒绝。后台线程发出的 `drive` 事件 `tick=0`，用 `ts_us` 对照，不要当成某一拍的结果。`Navigation.Pos2Pos` 遇到 `motion_denied` 时直接带 `permission_reason`，`navigation_calls` 会原样返回。若一次 `drive` 被拒后解释里没有显示撤权原因，先看服务端快照是否已经刷新：客户端会先等收到已撤权且已停车的服务快照再断言 `last_revoke_reason`（`c88c349`），不要拿拒绝瞬间的旧状态下结论。
+
+`xel-run` 在 2026-12-26 之后会在 MLP 只读预检**之前**声明策略入口（`strategy_trace.declare_entry(path)`，`e0c2c0d`）：预检本身会首次导入 `ReasonData`，如果等到 import `LunaPre` 才声明，默认运行档案就漏建了。预检仍先于硬件初始化。
+
+常见 `reason`（完整文字由 `LunaPre/runtime.py:_managed_permission_reason` 给出，日志里是同一句）：
+
+| reason 开头 | 含义 |
+|---|---|
+| `xel-uart service is read-only` | 服务启动时没有允许运动（单元去掉 `--enable-motion`） |
+| `referee gate is locked` / `motion gate is not GROUNDED` / `motion is inhibited` | 裁判未放行 / 机器人未落地或闸门状态过期 / 运动抑制 |
+| `xel-uart communication health is not OK` | 串口通讯异常 |
+| `UART control is held by ...` | 控制权在手控面板、另一个策略或其他客户端手里 |
+| `no UART control authorization` | 一次性授权已用掉或被撤销。括号里的 `last_revoke_reason` 是服务端撤权原因，例如 `strategy_superseded`、`manual_takeover` |
+| `serial link dropped; the strategy will re-register and resume automatically` | 串口掉线后同一策略会自动重新登记并申请 |
+| `xel-uart client is not connected` / `xel-uart state is stale` | 与服务断开 / 还没有新鲜状态 |
+| `strategy is not registered with xel-uart` | 没有用 `xel-run` 或托管目录的 Python 入口启动 |
+| `simulator control is disabled` | 仅 SIM：模拟器没有打开控制 |
+| 没有 `reason` | 后端没有给出原因（直连串口多为裁判未放行），按未知处理 |
+
 ## 记录范围、开销与限制
 
 - 位姿/球/底盘等列表观测最多 50 Hz/线程；同线程同 kind 的相同状态 20 ms 内只记一条。
@@ -199,7 +231,16 @@ python -c "import json,strategy_trace as t; ev=[json.loads(l) for l in open('tes
 - 后台事件队列上限 8192；磁盘失败或队列丢失会在 metadata 与面板中明确显示。函数环形缓冲默认 500000 条，溢出会标记，**档案不是完整调用历史**。
 - 页面最多加载前 200000 条事件，并会提示；完整文件仍可下载。JSONL 持续追加，异常留下的末尾半行可恢复读取。
 - coredumpy 只读事后变量观察，不恢复设备连接、不重放物理输出、不支持继续运行。保存现场时对普通对象只读取已存实例字段（最多 64 项），不求值 property、`__getattr__`、`__dir__` 或 `repr`；slots/C 扩展对象只保留类型。
-- **性能**：2026-12-17 在 Skemma（Jetson Orin Nano Super，CPython 3.10.12，VizTracer 1.1.1）用固定合成球轨迹、各预热 100 拍再计 1000 拍、20 ms 周期实测。它只测拦截预测和记录调用，不是完整比赛策略，也不是实机验收。
+- **性能**：旧基准只跑拦截预测，没经过底盘，漏掉了两个每拍都带调用栈的事件（速度约束和轮速输出）。2026-12-25 补上真实底盘链路（`Navigation.Pos2Pos -> constrain_robot_velocity -> Car`），在 x86 容器（CPython 3.13）交替三轮、每轮 300 拍、周期 20 ms 取中位数：
+
+| 版本 | 关闭 P95 (ms) | 仅事件 P95 (ms) | 增量 (ms) |
+|---|---:|---:|---:|
+| 逐帧解析路径 | 2.097 | 4.746 | 2.649 |
+| 按文件名缓存 | 2.217 | 2.735 | 0.518 |
+
+两版超期比例和队列丢弃均为 0。**目标机尚未按新负载复测**；下面的 Skemma 数据来自不含底盘的旧负载，不能证明新负载在 Jetson 上满足 1 ms 预算。
+
+下表为 2026-12-17 在 Skemma（Jetson Orin Nano Super，CPython 3.10.12，VizTracer 1.1.1）用固定合成球轨迹、各预热 100 拍再计 1000 拍、20 ms 周期实测的旧负载。它只测拦截预测和记录调用，不是完整比赛策略，也不是实机验收。
 
 | 模式 | 工作 P50 / P95 / P99 (ms) | 超期比例 | 队列丢弃 | 手动暂停 / 关闭 (ms) |
 |---|---:|---:|---:|---:|

@@ -14,7 +14,7 @@ source venv/bin/activate
 python src/control_panel.py            # 默认 0.0.0.0:8080
 ```
 
-托管模式已运行 `xel-panel` 时只需把浏览器指向它的 `127.0.0.1:8080`（或经 SSH 转发），**不要按上面命令再起一个**。单独调试/离线复盘才使用 `--no-runtime --no-vision` 的只读本机实例。
+托管模式已运行 `xel-panel` 时，单元默认监听 `0.0.0.0:8080`，局域网可直接打开 `http://<hostname>.local:8080`（也可用 SSH 转发），**不要按上面命令再起一个**；只允许本机时把单元 `ExecStart` 的 `--host` 改回 `127.0.0.1` 并重启。面板没有网络身份认证，手控令牌只隔离页面会话，仅供可信网络使用。单独调试/离线复盘才使用 `--no-runtime --no-vision` 的只读本机实例。
 
 只读回放（在本机看下载的档案，不连机器人）：
 
@@ -41,14 +41,27 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 
 | 页面 | 内容 | 主要后端接口 |
 | --- | --- | --- |
-| `#/overview` | 整合雷达（可叠加车周影像背景）、球/自身/队友读数、速度曲线与候选参数、四向墙距、四路缩略图 | `/api/state`、`/api/surround/frame`、`/api/speed-profile/*` |
+| `#/overview` | 整合雷达（可叠加车周影像背景）、球/自身/队友读数、速度曲线与候选参数、四向墙距、四路缩略图、托管服务控制 | `/api/state`、`/api/surround/frame`、`/api/speed-profile/*`、`/api/services*` |
 | `#/vision` | 四路相机与车周环视两段，检测框、耗时、相机状态 | `/api/cam/<slot>`、`/api/state` |
 | `#/control` | 手动控制参数与说明、定位重置、底层连接状态 | `/api/control/*`、`/api/pose/reset` |
-| `#/calibration` | 相机标定（内参/外参/AprilTag 校验）、盘球电流、功率曲线 | `/api/calib/*`、`/api/dribble/*`、`/api/lockball/curve` |
+| `#/calibration` | 相机标定（内参/外参/AprilTag 校验）、盘球实时电流曲线与功率调节、功率曲线 | `/api/calib/*`、`/api/dribble/*`、`/api/lockball/curve` |
 | `#/trace` | 策略运行档案：轨迹回放 + VizTracer 查看器 | `/api/traces*`、`/trace-viewer/*` |
 | `#/settings` | 由 `/api/config/schema` 生成的配置表单、追球测试入口 | `/api/config`、`/api/config/schema`、`/api/lockball/test` |
 
 旧链接 `#/surround`、`#/dribble`、`#/lockball` 仍然可用，会落到对应页面的对应分段。配置写入走 `/api/config`，只保存与默认值不同的覆盖项；`/api/config/schema` 负责生成表单，不在前端硬编码字段。
+
+### 托管服务重启/停止（概览页）
+
+托管运行模式（`xel-panel` 单元设置了 `XEL_UART_SOCKET` / `XEL_VISION_MANAGED=1`）下，总览页提供
+`xel-vision`（`id=vision`）和 `xel-uart`（`id=uart`）的重启/停止按钮：
+
+| 接口 | 作用 |
+|---|---|
+| `GET /api/services` | 每项服务的 `unit`、`managed`、`available`、`active_state`、`main_pid`，以及正在进行的 `operation` 与最近一次 `last` |
+| `POST /api/services/vision/restart` / `stop`、`POST /api/services/uart/restart` / `stop` | 通过 `systemctl --user` 在后台线程执行，HTTP 立即返回；同一时间只允许一个服务动作 |
+
+直连面板或模拟器下返回「仅托管运行模式可用」，不会去操作 systemd（视觉/串口归本进程所有）。
+停止 `xel-uart` 会断开串口控制，先确认机器人停稳再点。
 
 !!! note "雷达图层已经收窄"
     前端 README 明确：雷达**不再叠加 LiDAR 点云**，后端只提供四向墙距，点云接口和紫色墙段绘制已移除；墙距仍在总览和视觉页显示。球门显示的是 `x=±109.5, y=0` 的几何门位，颜色侧由视觉观测的场地 x 符号学习，视觉观测值只保留在 tooltip 和 `/api/state` 里供诊断。
@@ -77,8 +90,18 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 | `chassis_list_cm` / `peer_pose_field_cm` / `peer_online` / `peer_missing` | 检测层 + 身份层 | 场上其他机器人与队友身份 |
 | `vision_status` | 共享视觉 | 视觉是否在出帧、哪一路失败 |
 | `motion_gate` | 运动闸门快照 | 裁判/安全闸门是否允许运动 |
+| `ball_pos_raw` / `ball_pixel_point` / `ball_pixel_points` | 视觉原子发布的原始机体系球坐标与四路 letterbox 坐标（#150） | 区分「输出位置错」与「检测/投影错」；与 `ball_pos_cm` 同批 |
+| `status_led_enabled` / `led_ack` | 串口服务状态（自动状态灯开关与最近一次灯指令应答） | 灯不亮/不切换时先看是否被 PAGE 关闭 |
+| `owner` / `suspended_owners` / `strategy_pending` / `strategy_retry_pending` / `last_revoke_reason` | 托管控制权快照 | 谁在控制、为什么失权、是否在等停车或裁判 |
 
 定位重置走 `POST /api/pose/reset`（界面在 `#/control`）。视觉定位的排障重点不是「数字对不对」，而是先看 `reason`：`no_extrinsics`、`too_few_points`、`no_prior`、`poor_fit`、`ambiguous`、`error: …` 分别指向标定、场景、先验、拟合或歧义问题；面板只在有完整位姿时才向视觉推送先验（10 Hz）。
+
+本轮新增：
+
+- **车周环视/鸟瞰改按采集时间取位姿**（`8da1465`）：`surround_frame_with_pose` 用每帧采集时刻（面板 `_panel_pose_for_capture` 的历史位姿，或 `GetPoseAt`）对齐球/环视投影，鸟瞰图改由三维 `CameraModel` 反投地面，不再用“最新位姿贴旧图”。
+- **纯视觉模式下不再伪造场地位姿**（`5d9559d`、#128）：拿不到有效场地系位姿时接口返回不可用，前端状态栏显示「位姿不可用」而不是显示旧值或 `(0,0,0)`。
+- **状态栏区分裁判锁定与“未持权”**（`6ed042a`、#118）：裁判锁定/运动受抑制优先显示对应状态；只有一个已登记策略且不在持权时显示“未持权”，不再猜“需要重启策略”；观察者连接上的 `resuming` 不会被算到策略头上。
+- **运行时长用单调钟并显示天**（`b62eaf1`、`c04fbce`）：系统时间被校时会跳变的问题已修，长运行显示 `Nd`。
 
 ## 标定与盘球
 
@@ -87,7 +110,7 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 | 分段 | 能做什么 | 后端 |
 | --- | --- | --- |
 | 相机标定 | fisheye 内参三步向导、AprilTag 一键外参、校验；保留旧棋盘格手动外参兜底 | `/api/calib/start`、`/api/calib/capture`、`/api/calib/auto`、`/api/calib/save-intrinsics`、`/api/calib/extrinsics/*` |
-| 盘球电流 | 实时电流/球距、带载与空转 JSON 采集、一键分析和标定落盘 | `/api/calib/frame`、`/api/dribble/calib/*` |
+| 盘球电流 | 实时电流/球距 + 实时电流折线图（`GET /api/dribble/current`）、功率滑动条、带载与空转 JSON 采集、一键分析和标定落盘 | `/api/calib/frame`、`/api/dribble/current`、`/api/dribble/calib/*` |
 | 功率曲线 | 拖点编辑盘球功率曲线，按 mtime 热更新 | `/api/lockball/curve` |
 
 标定文件保存在 `src/ReasonData/data/Calibration/`，旧文件会被备份而不是就地覆盖。**四路标定全部通过之前，不要把某台机器的偏置复制到另一台**；2026-10 的现场记录里只有前相机的 yaw 与横向偏置做过实测补偿。
@@ -97,14 +120,20 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 手动控制的唯一入口是顶部状态栏的「手动控制」开关。打开后任意页面都能用 W/A/S/D、空格射门、R 盘球，鼠标左右移动转向，手柄跟随同一个开关；按 Esc 释放鼠标。
 
 | 安全机制 | 行为 |
-| --- | --- |
+|---|---|
 | 指令心跳 | 前端约 100 ms 续一次；后端超过 `CONTROL_COMMAND_TIMEOUT_S = 0.45 s` 没收到新指令就执行失联停车 |
 | 页面隐藏/关闭 | 自动停用并释放鼠标；切到别的窗口会松开所有输入；输入框聚焦时不响应驾驶键 |
 | 运动权限 | 裁判未放行时，手动控制同样被运行时权限门控拦截 |
 | 进程退出 | 面板退出时停手动控制、关盘球；但普通 `Ctrl+C` 不能替代策略里的 `finally: chassis.stop()` |
 | 标定/外参期间 | 正在跑外参标定时，手动控制相关接口会被拒绝 |
+| 追球测试 / 盘球标定（#103） | 必须先启用手控（直连模式也要）；托管模式还要本页 `control_token`。二者互斥；停用手控、手动操作、定位重置、失权或关闭面板会立即停车并结束任务 |
+| 临时被策略接管 | 面板保留 `enabled=true` 与页面令牌，状态 `suspended=true`，页面显示「拿回控制权」，暂停发送手控指令，可随时显式接管 |
 
 手动控制的底层仍是 `chassis.RobotMoveVector`，不是绕过运行时的「直连」。浏览器只决定输入意图，限幅、失联保护和输出清零都在后端完成。
+
+盘球标定在托管模式下会全程续发盘球功率（原来只发一次，滚轮约 0.15 s 后就停转）；**用托管面板做过的旧标定需要用新版本重做**。
+
+托管手控令牌在 2026-12-30 前有个死锁：启用请求遇到瞬时错误（如停车未确认、裁判锁定）时页面拿不到令牌却已进入“已启用”，后续所有动作被拒且无法自愈（`56cd84c`）。现在失败不会卡死，重试或刷新后可用；如果页面卡在“已启用但动不了”，先确认版本再点停用重开。
 
 ## 策略追踪
 
@@ -139,8 +168,9 @@ python src/control_panel.py --host 127.0.0.1 --port 8080 --no-runtime --no-visio
 | `/api/guards` | 边界守卫 / 球门禁区守卫开关 | 保存时写配置 |
 | `/api/dynamic-options` | 相机、标定文件等运行时选项列表 | 只读 |
 | `/api/system-info` | 面板所在机器的本地 IP、主机名、是否模拟器 | 只读（不要把真实值贴进公开文档） |
-| `/api/recording/*`、`/api/sessions/*` | 比赛记录、会话数据与导出 | 记录时写盘 |
 | `/api/simulator-state` | Unity 模拟器场景状态 | 只读 |
+
+旧的 `/api/recording/*`、`/api/sessions*` 比赛记录接口从不写数据，已删除；要复盘请用[策略档案](../strategy-trace.md)。
 
 配置保存有风险：模板外的旧键会被运行时迁移机制剪掉，升级前应备份 `src/ReasonData/data/`；改完配置后优先重启对应进程，而不是假设所有模块都会立即重读。
 
@@ -189,8 +219,15 @@ Kaiser 接入步骤（在机器人上确认 `--help` 支持超时参数、用专
 | 现象 | 先查 |
 | --- | --- |
 | 页面打不开 | 进程是否在跑、端口是否被占（`lsof -i :8080`）、`--host` 是否绑到预期网卡 |
-| 有页面无画面 | `/api/state` 的视觉状态、`pgrep` 是否两套视觉、相机稳定路径是否失效 |
+| 有页面无画面 | `/api/state` 的视觉状态、`pgrep` 是否两套视觉、相机稳定路径是否失效；托管模式可在概览页重启 `xel-vision` |
 | 手动控制没反应 | 开关是否打开、裁判是否放行、是否超过 0.45 s 心跳、浏览器是否失焦 |
+| 手动控制开着但页面显示「拿回控制权」 | 策略或另一客户端显式接管，面板进入 `suspended`；点「拿回控制权」重新申请 |
+| 手动控制“已启用”但所有动作被拒 | 旧版令牌死锁（`56cd84c`）或页面令牌丢失（被接管后由另一标签页接管会停用本页）；刷新/停用重开，确认后端 `owner` 与 `last_revoke_reason` |
+| 状态栏显示「未持权」而不是“需重启” | 策略已登记但当前无人持权；看 `owner`、`suspended_owners`、`strategy_retry_pending`、`last_revoke_reason`，裁判锁定或抑制时先等条件恢复 |
+| 鸟瞰/环视画面球位置整体滞后 | 采样时刻与位姿没对齐；确认版本含 `8da1465`/`7f7a0be` 且 `Calibration/BallPoseDelayMs.txt`（若存在）是实测值 |
+| 灯色与现场状态不一致 | 看 `state.status_led_enabled`/`led_ack`、是否按过 PAGE 键；串口静默或雷达停转但惯导仍更新时灯不会变 |
+| 追球测试/盘球标定按钮不可用 | 未启用手控；托管模式还要求本页令牌，先打开手控再启动 |
+| 服务控制显示「仅托管运行模式可用」 | 当前面板不是 `xel-panel` 托管实例，直连面板不会操作 systemd |
 | 页面自动退出 | 是否为 Kaiser 启动的实例、`/api/panel/lifecycle` 的 `idle_timeout_seconds` |
 | 策略没起来 | 面板启动时把串口占用的策略停掉了；手动 `systemctl --user start lsh-macau` |
 | 档案页 503 | 机器人上没装 `viztracer`；按 `requirements.txt` 安装；仅事件模式不需要函数时间线也能回放 |

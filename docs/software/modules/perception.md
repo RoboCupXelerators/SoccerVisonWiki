@@ -10,7 +10,7 @@
 | 问题 | 答案 | 代码位置 |
 | --- | --- | --- |
 | 相机怎么接入 | 4 路 UVC，640×480@30 MJPG，逻辑槽位 0/1/2/3 = 后/左/前/右 | `vision_utils/PreProcess.py` |
-| 检测在哪跑 | Hailo-8，`ArisuIntelligence` 后端，默认模型 `ArisuModel_v1.2s.hef` | `vision_utils/ArisuIntelligence.py` |
+| 检测在哪跑 | Hailo-8（`ArisuIntelligence`，默认 `ArisuModel_v1.2s.hef`）或 Jetson TensorRT（`TunaIntelligence`，默认 `ArisuModel_v2.2n.engine`） | `vision_utils/ArisuIntelligence.py`、`TunaIntelligence.py` |
 | 后处理入口 | `UnitedVision`：球/底盘/球门三线程 + 场地线定位线程 | `vision_utils/Vision.py` |
 | 跨进程怎么取视觉 | 本地共享视觉服务（默认 `127.0.0.1:5007`，HTTP） | `vision_utils/shared_vision.py` |
 | 场地线定位 | `FieldLocalizer` 拟合 + 独立 spawn 子进程 + POSIX 共享内存传帧 | `vision_utils/field_localizer.py`、`field_localize_worker.py` |
@@ -28,6 +28,7 @@
 
 `Vision.CamPorts` 默认 `[0, 2, 4, 6]`，是**逻辑相机 ID / 设备号**；槽位顺序固定为
 `0=后、1=左、2=前、3=右`，标定文件、录像 ID、方向换算全部以这套槽位为准。
+标定页的相机编号也读取 `Vision.CamPorts`，旧 `VisionVals` 不再覆盖新配置（#107）。
 采集在 `PreProcess.VisionPreUntil` 里完成，不在 `Vision.py`：
 
 ```json
@@ -50,6 +51,12 @@
 - **输出**：`GetVisionData()` 是面板与策略共用的语义快照（球、底盘、球门、`vision_pose`、
   `visual_boundary`、内参），单位 cm、机体系；`Vision.py` 直接运行时还会起本地共享视觉服务和
   兼容用的 UDP `5005`（消息）、`5006`（位姿）。
+- **识别卡状态**：快照新增 `hailo` 字段（`state` 为 `starting`/`ready`/`lost`/`reconnecting`，
+  `reason` 为失败原因）；非 Hailo 后端为 `None`。策略端只在状态变化时在终端提示一次
+  「Hailo 掉线 / 正在重连 / 已恢复」，并写入运行档案。
+- **USB 掉线提示**：策略进程（Linux + IL）运行 `utils/usb_watch.py::UsbWatch`，监听内核插拔事件，
+  报出掉的是后/左/前/右哪一路摄像头、CH340 串口还是整个摄像头 hub，恢复时报断开时长；
+  启动时未接上的也报。摄像头还在但不出画面不算 USB 掉线。只负责提示，不参与重连。
 
 ### 稳定设备路径与单路重连（#44/#85）
 
@@ -79,9 +86,9 @@ USB 相机断开后 Linux 可能把 `/dev/video2` 变成 `/dev/video3`。采集�
 | Rec | 类 | 平台 | 说明 |
 | --- | --- | --- | --- |
 | `AI` | `ArisuIntelligence` | Pi 5 + Hailo-8、Jetson | 默认模型 `ArisuModel_v1.2s`，`batch=4` |
-| `TI` | `TunaIntelligence` | Jetson（TensorRT） | `.pt` / `.engine` |
+| `TI` | `TunaIntelligence` | Jetson（TensorRT） | 默认 `ArisuModel_v2.2n.engine`（480×640、batch 4、FP16、内置 NMS）；旧的 1.2s TensorRT 配置（`_LEGACY_JETSON_ENGINES`）自动改用 v2.2n，旧 `.engine` 已移出仓库；`v2.0n`/`v2.1n` 引擎仍可显式选择做回退对照 |
 | `XV` | `XeleratorVision` | Unity/SIM 视觉 | 模拟器图像路径 |
-| `SY` | `LunaIntelligence` | 仿真 YOLO | `.pt` / `.engine` |
+| `SY` | `LunaIntelligence` | 仿真 YOLO | 每路相机独立线程取 MJPEG 并拼完整 JPEG 帧，一路断流不影响其余路（#104） |
 | `BB` | `BlobBased` | 无加速器兜底 | 纯 HSV 色块 |
 
 `AI` 依赖 `hailo_platform`；依赖缺失时注册表会降级到 `BlobBased` 并置
@@ -101,9 +108,13 @@ USB 相机断开后 Linux 可能把 `/dev/video2` 变成 `/dev/video3`。采集�
   `InferJobQueue` 深度 2，让 Hailo 芯片异步流水（现场记录 ~100 inf/s，`InferMs≈17.6 ms`）。
 - **增量槽位融合**：`_slot_*_outputs` 按槽位缓存；本批没包含的相机，其检测结果
   在 0.15 s 内保留，避免单路稀疏到达时其他相机的有效目标被清空。
-- **容错**：连续超时会重扫 Hailo PCIe（`rescan_hailo_pcie`）；Hailo runtime 失效后
-  不复用旧 context，改为重建模型。输出框坐标带 `_bbox_coordinate_spaces`，
+- **容错**：连续超时会重扫 Hailo PCIe（`rescan_hailo_pcie`），**一次没找回就立刻重绑 host
+  控制器**（`rebind_hailo_host_controller`），不再等第二轮重扫；Hailo runtime 失效后
+  不复用旧 context，改为重建模型。掉线后旧连接 **3 s** 还关不掉时，视觉进程 `os._exit(1)`，
+  由 `xel-vision` 单元 `RestartSec=1` 拉起（原来 HailoRT 会一直卡在关闭旧连接）。输出框坐标带 `_bbox_coordinate_spaces`，
   面板不会把上一批框画在新帧上。
+
+> 以上恢复流程只在假设备/单元测试里走过掉线、重连与恢复，**没有在真 Hailo 上验收**；它只缩短恢复时间，不防掉线。
 
 !!! warning "ROI 局部精炼：文档与当前工作树的差异（待验证）"
     `README.md` 记录 "复用缓冲 + ROI 局部精炼加速 10.2–12.6×" 与离屏微基准
@@ -168,6 +179,11 @@ k1–k4）+ AprilTag 标定的外参（相机→机体系旋转、光心位置�
 - 球/底盘按"已知尺寸的张角"给斜距，与平面交点按像素噪声加权融合；
 - 两路估计冲突超过 `CONFLICT_CHI=3` 时退回尺寸法单解。
 
+2026-12-30 起的补充（`36c1663`、`7f7a0be`）：
+
+- 冲突不再只有“平面”与“尺寸”两种结论：若完整**竖直轮廓**（上下切线）与平面球模型一致、只有水平方向被拉宽，判为横向运动模糊，放大尺寸法的 σ 而不把距离拉短；竖直切线明显不符才继续当作遮挡/影子合并走尺寸法。`chi` 现在按 `|ln(d_plane/d_size)|` 与联合 σ 计算，过渡带 `CONFLICT_CHI-1 .. CONFLICT_CHI` 内做对数空间加权，而不是在 3σ 处跳变。
+- 每个球检测元组的最后一项新增 `sigma_cm`（按自身距离与 `sigma_log` 估算，下限 0.5 cm），多相机融合按它加权。
+
 **没有新标定就跳过该路检测**——不再退回经验估距：宁可这帧"没看到球"，也不让错误
 坐标进入策略。`no_extrinsics`、`CalibrationErrors` 都会出现在状态里。
 
@@ -189,11 +205,15 @@ score += 1000.0 if clipped else 0.0     # 边缘裁切框几乎必然抢错，�
 - 超过 `DETECTION_MAX_AGE_S=0.5` 没有任何新推理结果，`GetVisionData()` 整体
   按"没看到"发布（球 `[0,0]`、门 `None`），防止 Hailo 掉 PCIe 后策略继续追一个
   不存在的旧球（philia 现场就出现过追 53 cm 外不存在的球撞墙）。
+- **子像素 + 多路同时刻融合**（`7f7a0be`）：候选按原分数量化前的亚像素中心投影；多路都看到未裁剪的球且采集时间差 ≤0.04 s 时，以方差加权合并（分离超过 `min(18 cm, 球直径 + 3σ)` 视为不同球，不做融合）。
+- **按采集时间取位姿**（`7f7a0be`/`8da1465`）：球坐标投影用采集时刻（而非读取时刻）的位姿。直连/托管 IL 时从 `UartClient.GetPoseAt()` 的单调位姿历史（128 条）插值，查询窗口 `max_age_s=0.8`，不就反馈停更外推；`Calibration/BallPoseDelayMs.txt` 可填 0–100 ms 的机位标定延迟（默认 0，只移动投影用的位姿时间，**不改变观测新鲜度**）。`Positions` 里球坐标与 `ball_capture_time_s` 同批原子读出，`BallStatus()` 不再在生产者前进时跨样本混用。
 
 ### 球门与底盘
 
 - 球门：类别 `1=BlueGoal`、`2=YellowGoal`，每类保留最高置信度，输出机体系
   `[x, y, conf]`；bbox 带 0.25 s 保持时间。
+- **球门颜色改用同帧原图确认**（`4399f5a`）：Tuna 后端把模型给出的蓝/黄建议交给 `vision_utils/goal_color.py:confirm_goal_color`，在推理用的那张 BGR 图里按 HSV 与通道差（蓝 `100·b ≥ 82·g`、`b-r ≥ 8`；黄 `g-b ≥ 15`、`100·g ≥ 67·r`）找足够宽的连通色块，色块不足或两色打平时**返回 `None` 并发布空结果**，不再只信分类头。怀疑“球门方向突然反了”时先看是不是颜色证据不足被清空。
+- **叠加框坐标系**（`b57d192`）：Tuna/Arisu 上 `GoalBBoxUpdate` 是 detector-space 叠加框的唯一写者（原来和 `GoalQueue` 轮流写，共享面板读时会重复减 letterbox 填充）；`GetGoalBBox()` 返回前先刷新缓存。
 - 底盘：多路观测用**并查集**合并，判据只用"横向距离"（方位差），不用欧氏距离：
   四路相机在标定模型里共光心，同一物体必然在同一条方位线上，测距误差（实测
   116 cm vs 90 cm）比方位误差大得多。合并条件包括横向距离 ≤14 cm、
@@ -213,6 +233,14 @@ score += 1000.0 if clipped else 0.0     # 边缘裁切框几乎必然抢错，�
 !!! tip "自车遮罩宁可画小"
     遮罩画大一点会把贴在画面底部的真实对手车也一起丢掉。最省事的估法是录一段自车
     静止画面，量出底板/轮子占的底部矩形再归一化；不要直接照抄别的机器。
+
+### 数据集录制（#102）
+
+`Vision.DatasetRecord=true` 时 `DatasetRecorder` 按 `DatasetRecordHz`（默认 2.0 Hz）把四路原始帧、
+位姿与标定快照写到 `DatasetRecordDir`（默认 `./Records/dataset`），JPEG 质量 `DatasetJpegQuality=95`，
+剩余磁盘低于 `DatasetMinFreeGB=5.0` 时停录。每帧逐个对象比较，修复了原来只写第一组画面就停住的问题。
+托管视觉服务还支持 `DatasetRecordStrategyOnly=true`：通过 `managed_vision.make_record_gate` 只在
+`xel-uart` 状态新鲜且当前 `owner.role == "strategy"` 时落盘，空闲/面板手控/服务异常时不录。
 
 ## 场地线定位（field_localizer / vision_pose）
 
@@ -260,7 +288,7 @@ score += 1000.0 if clipped else 0.0     # 边缘裁切框几乎必然抢错，�
 | --- | --- | --- |
 | `FieldLocalizeEnabled` | `False` | 是否运行视觉定位线程（2026-12-06 起默认关） |
 | `FieldLocalizeProcess` | `True` | 用独立子进程而不是同进程计算 |
-| `FieldLocalizeHz` | `5.0` | 定位刷新频率；`configs/*.json` 也按 5 Hz。README 曾用 15 Hz 描述该链路，改配置前先以现场日志确认实际频率 |
+| `FieldLocalizeHz` | `5.0` | 定位刷新频率。README 曾用 15 Hz 描述该链路，改配置前先以现场日志确认实际频率 |
 | `FieldLocalizeConfirmFrames` | `3` | 连续多少帧有效才发布 |
 | `FieldLocalizeMinInlierRatio` | `0.5` | 内点率验收门限（离线文档示例用过 0.3–0.32） |
 | `FieldLocalizeIgnorePriorXY` | `False` | 纯视觉时忽略先验 x/y，只用 IMU 航向 |
@@ -286,6 +314,7 @@ score += 1000.0 if clipped else 0.0     # 边缘裁切框几乎必然抢错，�
   用 `PureVisionCombat` 的机体系逻辑继续打）；
 - 视觉航向是否可用由 `PoseYawSource` 决定：`bits` 用 IMU 航向，`vision` 用整帧视觉航向；
   默认 `bits`，因为运动控制直接读 IMU；
+- **航向必须过连续性门**（`#126`）：`Sensor.GetVisionImuYaw` 用 `utils/yaw_continuity.py:YawContinuityGate` 校验 IMU 航向——与基准相差 ≥150° 时进入 pending，要连续 0.8 s 一致（候选允许 ±25°）才改认；样本时间戳不前进的轮询不再累积确认。视觉位置的 yaw 若来自同一路 IMU，就不再当作对航向的独立印证；冲突 ≥150° 时直接拒帧（`vision_heading_conflict`），`heading_recovery_pending` 为真。纯视觉下位姿缺失还会拒绝 `recv_ts` 缺失或未来的视觉样本。
 - 导航层在无位姿时只保留安全限速（纯视觉 0.75 m/s，非纯视觉 0.55 m/s）与像素边线护栏，
   不做基于假坐标的禁区拦截。
 
@@ -300,6 +329,9 @@ score += 1000.0 if clipped else 0.0     # 边缘裁切框几乎必然抢错，�
 | 现象 | 可能原因 | 先看什么 | 处理 |
 | --- | --- | --- | --- |
 | 球坐标在 0 附近跳 | 无新推理结果，超 0.5 s 后清空 | `ResultAgeMs`、`InferMs`、Hailo 日志 | 查 Hailo 是否掉 PCIe / 模型重载；重扫后重启视觉 |
+| 终端提示「Hailo 掉线/正在重连/已恢复」 | 识别卡掉出 PCIe 或推理失败 | 快照 `hailo.state`/`hailo.reason`、`xel-vision` 日志 | 复位后会先重扫、失败立刻重绑 host；3 s 关不掉旧连接会退出视觉进程由 systemd 拉起；仍不恢复再查供电/散热 |
+| 终端提示「USB 掉线」 | 摄像头、CH340 或 hub 被拔/掉线 | 日志里的设备名与断开时长、`lsusb` | 检查对应 USB 口、hub 供电与线材；提示只报告不重连，相机由单路重开逻辑恢复 |
+| 数据集只录到第一组画面 | 旧版按列表身份判新帧 | `DatasetRecorder` 已有逐帧比较（#102） | 升级到包含该修复的提交 |
 | 某一路没画面 | 设备号变化、USB 断开、供电 | `ReadCamTF`、相机日志、`ls -l /dev/v4l/by-path/` | 配稳定路径；单路 2 s 失败会自动重开（≥5 s 冷却） |
 | 过曝/整片白 | 曝光锁定在错误值（灯光变化） | 原始帧、`ExposureMode/ManualExposure` | 重新锁定曝光；不要用自动曝光打比赛 |
 | `vision_pose` 恒 `no_extrinsics` | 四路 npz 缺内参/外参 | `CalibrationModes/CalibrationErrors` | 重新标定四路，注意旧格式只接受 `pixel2cm_v2` |
@@ -307,6 +339,10 @@ score += 1000.0 if clipped else 0.0     # 边缘裁切框几乎必然抢错，�
 | 位姿 180° 镜像跳变 | ESKF 镜像 / 场地线对称 | `sensor.last_pose_source`、`goal_orientation.is_pose_mirrored()` | 定位器输出会拒绝或靠球门锚点消歧；策略侧会进出降级模式 |
 | 自车被当成对手底盘 | 检测框贴底 | `SelfChassisFiltered` 计数 | 按机器补 `self_masks.json`，宁可画小 |
 | 定位延迟大 | 子进程冷启动/重定位 | `latency_ms`、`mode` | 首次 20 s 超时属正常；连续 `worker_*` 失败会退回同进程 |
+| 球门颜色经常输出空 | 同帧原图色块证据不足（暗淡/遮挡/两色打平） | `goal_color.confirm_goal_color` 的结果、原始帧 | 换角度或补光；这是刻意 fail-closed，不要为了“有输出”绕过颜色确认 |
+| 球距离比实车偏近/偏远 | 横向运动模糊或标定延迟未填 | 检测框宽高比、`Calibration/BallPoseDelayMs.txt`、`sigma_cm` | 看竖直切线是否与平面一致；实测出固定延迟再写 `BallPoseDelayMs.txt`（0–100 ms） |
+| Jetson 上加载的不是预期模型 | `Vision.ModelName` 仍是旧值 | 启动日志 `engine`、`batch`、`layout`、`Thresholds` | 默认 `ArisuModel_v2.2n`；要回退显式选 `v2.1n`/`v2.0n`；换 TensorRT 环境需按 README 重导引擎 |
+| 纯视觉下一直 `vision_heading_conflict` / `POSE_NOT_FOUND` | 航向镜像或 IMU 航向与视觉相差 ≥150° | `heading_recovery_pending`、`vision_heading_conflict`、`pose_mode_reason` | 先核对 IMU 方向与定位器先验；恢复期间不要喂原始航向当先验 |
 
 ## 延伸阅读
 

@@ -7,7 +7,7 @@
 100 Hz 不作为比赛默认值**。
 
 !!! note "直接模式由 Bits 持串口；托管模式由 `xel-uart` 持串口"
-    本页下面描述的是直接模式的 Bits 协议栈和命令线程。当前 main 新增托管模式：`xel-uart` 服务独占串口、创建 UART Unix socket，策略通过 `uart_client` 送新决策并受 150 ms 授权/失效规则约束，查询状态和相机轮询不续期。**不要让策略进程再直接打开串口与 `xel-uart` 抢设备。** 服务组成、控制权、订阅与回滚见[托管运行时](../managed-runtime.md)。
+    本页下面描述的是直接模式的 Bits 协议栈和命令线程。当前 main 的托管模式：`xel-uart` 服务独占串口、创建 UART Unix socket，策略通过 `uart_client` 送新决策。控制权是**显式接管 + 待恢复栈**，授权不按空闲时间过期，只有轮速/盘球两个执行轴按 `ttl_s`（默认 150 ms）归零；查询状态和相机轮询不续期。串口掉线/裁判锁定失权且无人接管时，同一策略会自动重新登记。**不要让策略进程再直接打开串口与 `xel-uart` 抢设备。** 服务组成、控制权、订阅与回滚见[托管运行时](../managed-runtime.md)。
 
 ## 一页结论
 
@@ -18,7 +18,7 @@
 | 生产命令频率 | `Comm.CommandHz=60` | `ReasonData/config.py` |
 | 队内链路轮询 | `Comm.LinkPollHz=30` | 同上 |
 | 单次事务超时 | `LinkTimeoutS=0.01`，强制 ≤ 命令周期 80% | 同上 |
-| 固件配套 | `Electronic-Design 7d1f986`（`RESET_POSE=0x02`、`GET_POSE=0x03` 五轴） | `README.md` |
+| 固件配套 | `Electronic-Design 61ac378`：USART1 序号 + TLV + CRC-16/CCITT-FALSE（`RESET_POSE=0x02`、`GET_POSE=0x03` 五轴） | `src/utils/iceloong_protocol.py`、`README.md` |
 | 安全开关 | `safety.json` 的 `MotionInhibit`，独立文件、不进 `config.json` | `ReasonData/config.py:ReadSafety` |
 | 命令线程 | 独立 daemon 线程，串口唯一 owner | `IceLoongBits._SendUnitedCommandLoop` |
 
@@ -41,37 +41,59 @@
 ## Bits 协议栈
 
 `src/utils/IceLoongBits.py` 是 IL（IceLoong）后端；SIM 由 `utils/XeleratorSimBits.py`
-提供同名接口。命令定义与固件 `protocol.c` 的 switch 分支逐项对应：
+提供同名接口。线上帧格式由 `src/utils/iceloong_protocol.py` 实现，与 `Electronic-Design 61ac378`
+的 `commands_zh-CN.md` 对应；`IceLoongBits` 只做命令语义、节拍和权限。
 
-| 命令 | ID | 方向 | 应答 | 用途 |
-| --- | --- | --- | --- | --- |
-| `HAND_SHAKE` | `0x01` | ↑ | 1 字节 | 打开串口/固件复位后握手 |
-| `RESET_POSE` | `0x02` | ↑ | 1 字节 | 请求重置 ESKF |
-| `GET_POSE` | `0x03` | ↑ | 1+20 字节（5×float32） | 位姿 `x/y(mm) + yaw(deg) + vx/vy(mm/s)`；5 个 INF 表示未初始化 |
-| `SET_WHEELS_SPEED` | `0x04` | ↑ | 1 字节 | 四轮 RPM（float32×4） |
-| `KICK` | `0x05` | ↑ | 1 字节 | 球类机器人弹射请求，浮点导通时间（ms）；旧档位由上位机兼容 |
-| `SET_DRIBBLE_SPEED` | `0x06` | ↑ | 1 字节 | 盘球功率 0–1 |
-| `GET_REFEREE_UNLOCK_PIN` | `0x07` | ↑ | 1+1 字节 | 裁判解锁引脚 |
-| `MORSE_PLAY` | `0x08` | ↑ | 1 字节 | 蜂鸣/摩斯提示 |
-| `LINK_SEND` | `0x09` | ↑ | 1 字节 | 向队友发 Link 帧（可附带本机位姿） |
-| `LINK_GET` | `0x0A` | ↑ | 变长（2+len） | 取队友最新 Link 帧（单独事务） |
-| `LINK_STATUS` | `0x0B` | ↑ | 1+5 字节 | 配对状态 `pair_id/pair_state/answer_age_ms` |
-| `GET_DRIBBLE_CURRENT` | `0x0C` | ↑ | 1+4 字节 | 盘球电流（A） |
-| `GET_BATTERY_VOLTAGE` | `0x0D` | ↑ | 1+4 字节 | 电池电压（V） |
-| `SHOW_ASCII` | `0x0F` | ↑ | 1 字节 | ASCII 单字符及 RGB 显示；应答 `0x8F` |
-| `GET_MOTION_GATE` | `0x10` | ↑ | 1+1 字节 | 拿起/放下闸门状态（固件可选，默认不探测） |
-| `GET_CAPABILITIES` | `0x11` | ↑ | 1+2 字节 | 能力位（bit1 = 支持 `0x10`） |
+命令 ID 不变，但**线上应答改为逐 TLV 回显请求的命令号**，`cmd | 0x80` 只存在于 Python 返回元组：
 
-组帧要点：
+| 命令 | ID | 应答载荷（TLV 值长度） | 用途 |
+| --- | --- | --- | --- |
+| `HAND_SHAKE` | `0x01` | 空 | 打开串口/固件复位后握手；**必须单独成帧** |
+| `RESET_POSE` | `0x02` | 空 | 请求重置 ESKF |
+| `GET_POSE` | `0x03` | 20 字节（5×float32） | 位姿 `x/y(mm) + yaw(deg) + vx/vy(mm/s)`；5 个 INF 表示未初始化 |
+| `SET_WHEELS_SPEED` | `0x04` | 空 | 四轮 RPM（float32×4），必须是有限值 |
+| `KICK` | `0x05` | 空 | 弹射导通时间（float32 ms）；旧 1–4 档由上位机映射为 8/10/11/50 ms |
+| `SET_DRIBBLE_SPEED` | `0x06` | 空 | 盘球功率 0–1 |
+| `GET_REFEREE_UNLOCK_PIN` | `0x07` | 1 字节（0/1） | 裁判解锁引脚 |
+| `MORSE_PLAY` | `0x08` | 空 | 蜂鸣/摩斯提示，1..23 个可打印 ASCII |
+| `LINK_SEND` | `0x09` | 空 | 向队友发 Link 帧（首字节标志位 0/1，可附带本机位姿，总长 ≤224） |
+| `LINK_GET` | `0x0A` | 变长 | 取队友最新 Link 帧（单独事务） |
+| `LINK_STATUS` | `0x0B` | 5 字节（`<HBH`） | 配对状态 `pair_id/pair_state/answer_age_ms`，`pair_state` 只允许 0/1/2 |
+| `GET_DRIBBLE_CURRENT` | `0x0C` | 4 字节 float | 盘球电流（A） |
+| `GET_BATTERY_VOLTAGE` | `0x0D` | 4 字节 float | 电池电压（V） |
+| `GET_PAGE_COUNT` | `0x0E` | 1 字节 | 主板 PAGE 键上升沿计数（0..255 饱和、固件读后清零） |
+| `SHOW_ASCII` | `0x0F` | 空（请求值 4 字节：字符+RGB） | 单字符点阵与 RGB 显示 |
+| `GET_MOTION_GATE` | `0x10` | 1 字节 | 拿起/放下闸门状态（固件可选，默认不探测；`0x11` 能力位 0x0002 才轮询） |
+| `GET_CAPABILITIES` | `0x11` | 2 字节（`<H`） | 能力位（bit1 = 支持 `0x10`） |
 
-- **复合帧**：多命令一次事务。请求以 `0x00` 开头，逐条拼接，末尾 `0x00` 收尾；
-  应答逐条以 `命令ID | 0x80` 开头，长度由 `COMMAND_RESPONSE_LENGTHS` 校验。
-- **短读容忍**：实测约 10% 的周期应答会被截断；解析器逐记录按 ID 走，尾部截断的记录
-  整体丢弃，之前已对齐的记录（尤其 `GET_POSE`）仍然生效，未知 ID 立即停止。
-- **事务超时**：`ExecuteCommands` 单次写读超时 0.05 s；`LINK_GET` 必须单独发，
-  超时用 `link_response_timeout_s`（默认 10 ms，且 ≤ 周期 80%）。
-- **异常恢复**：串口 I/O 异常 → 计数、关端口、重开、重新握手；命令线程不退出。
+组帧要点（2026-12-30 换成 USART1 协议后）：
+
+- **帧结构**：`类型(1B) + 载荷长度(2B ≤244) + seq(4B)` + TLV 载荷 + `CRC-16/CCITT-FALSE(2B)`，小端；类型 1=请求、2=应答、3=错误。载荷是连续 TLV：`cmd(1B) + 长度(1B) + 值`，长度 2..244。
+- **序号与顺序**：应答必须回显请求的 `seq`，并**按请求顺序**返回同序 TLV；顺序不符、缺命令、长度不符、CRC 错都整帧丢弃（`unpack_frame`/`response` 抛 `ValueError`），错误帧解析成 `BoardError(code, offset)`。
+- **复合帧**：多命令一次事务（`request()` 先把整批加入并预留最坏应答长度，超 244 字节直接拒绝）；重复命令 ID 拒绝。`HAND_SHAKE`、`LINK_GET` 必须单独发。
+- **不重放**：超时的 `KICK`/`RESET_POSE` 不会再发一次；读取预算按 `seq` 跳过完整的过期帧，截断帧直接判失败。
+- **事务超时**：控制复合帧预算由调度器当前拍推导（60/75 Hz 大约下个节拍加余量，最低 20 ms 地板）；普通查询和一次性动作仍是 0.05 s，`LINK_GET` 用 `link_response_timeout_s`（默认 10 ms，且 ≤ 周期 80%）。
+- **异常恢复**：串口 I/O 异常（含 POSIX `tcflush` 抛出的 `termios.error`）→ 计数、关端口、重开、重新握手；命令线程不退出。重新打开时按需再探测 `GET_CAPABILITIES`。
 - **关闭**：`close()` 先补发零轮速/零盘球收尾帧，再 flush、关端口，之后禁止隐式重连。
+
+!!! warning "旧协议与新协议互不相通"
+    `Electronic-Design 7d1f986` 及更早的“`0x00` 开头、`cmd|0x80` 结尾”逐字节协议已经不能配当前 `main`：新固件要求 CRC16 与序号，旧固件读不懂 TLV 帧。`docs/comm_link_benchmark.md` 里的历史基准都在旧协议下测得，只作当时记录；复测前先同步刷新主板固件。
+
+### 主板状态灯与 PAGE（2026-12-30）
+
+`xel-uart`（直连时是当前 LunaPre 运行时）作为串口所有者，用 `0x0F` 自动驱动点阵，不需要启动策略或打开面板：
+
+| 显示 | 判断依据 |
+| --- | --- |
+| 绿色 `O` 呼吸（3 s 一轮） | 集线器在线且主板定位正常；不代表裁判已解锁，首次定位前 3 s 不亮 |
+| 红色 `C` | 启动时缺 CameraHub（CH335F，`1a86:8094`）或被拔；托管模式还查四路采集与识别帧，任一 0.5 s 无新帧；恢复要四路与识别都持续更新 0.5 s |
+| 蓝色 `L` | 主板持续报定位无效，或原始 x/y/航向三个数同时完全不变 0.5 s，或超出场地 30 cm 持续 0.5 s；恢复要有效位姿连续更新 0.5 s |
+| 红蓝每秒交替 | 两类故障同时存在 |
+
+- 状态灯默认开启；故障期间普通显示请求被拒绝，恢复后还原上一次成功设置的字符（默认绿色呼吸）。自动灯效每秒最多更新 20 次，随控制复合帧一起发，不额外占串口事务或运动权限。
+- **PAGE 键切换自动状态灯**：按一下关闭、再按一下开启。串口所有者每拍最多读 5 次 `0x0E`，奇数差额才切换；不完整应答不切换、不重放缓存。关闭期间 `peripheral.showLED(...)` 可自定义显示；重启服务或直连进程后恢复默认开启。不要让别的程序同时读 PAGE 或跑手动 `doctor led`。
+- 只读字段：`state.status_led_enabled`（开关）、`state.led_ack`（主板最近确认的 `[ASCII, R, G, B]`，未确认时为 `null`，不能证明灯珠实际发光）。
+- **已知盲区**：`0x83`/`0x03` 只有融合位姿和速度，没有雷达扫描计数；雷达停转但惯导仍更新时上位机可能发现不了。串口静默时无法更新点阵，也不会因此判定雷达掉线。
 
 ### 弹射与 LED 接口（2026-12-29）
 
@@ -87,8 +109,8 @@
 
 托管模式应优先使用已装配的 `peripheral`，不要重新打开串口。
 弹射接口返回成功仅表示请求/协议层成功，不证明实际击球成功；LED 应答不证明可见显示效果。
-不同分支的显示仲裁并不完全相同：比赛分支 `fix/turn-with-ball-pi5` 有呼吸灯、手动显示及故障显示优先级；main 不含这一仲裁。
-接口依据 Software `e1395785`；比赛分支显示仲裁依据 `6f996593`。硬件使用必须与实际固件版本一致，本次更新只核对源码和离线 CI，未操作比赛机器。
+main 自 `1ac46e5` 起也有呼吸灯、手动显示与故障显示优先级（见上一节），比赛分支 `fix/turn-with-ball-pi5` 的早期仲裁已被移植过来，两者不再有这一差异。
+接口依据 Software `e1395785`（弹射/LED 门面）与 `1ac46e5`（状态灯）；硬件使用必须与实际固件版本一致，本次更新只核对源码和离线 CI，未操作比赛机器。
 
 ### 队内链路（LINK）
 
@@ -100,8 +122,21 @@
   未升级队友仍能无损解析前 10 字节；
 - `pair_state`：`BOOT`（上电未配对）/`PAIRED`/`LOST`（配过但对端掉线），
   `pair_id=0` 表示未配对；`answer_age_ms=0xFFFF` 表示从未收到 ESP32 应答；
+- **位置未知**（#101）：四个坐标字节全为 `0xFF` 表示发送方不知道自己在哪（定位丢失或镜像时），解析得到
+  `signed_xy=None`、`yaw_deg=None`，接收端不会把队友误认为站在 `(0, 0)`；旧版接收端照减法得到 `(0, 0)`，与原行为相同；
 - 意图编码 `INTENT_*`：射门清走廊、要球、正在传球、顶牛、扑救、解围六种，
   `Lsh-Macau.py` 用它做双机协作。
+
+托管模式下的队友链路（2026-12-25）：
+
+- `xel-panel` 单元关闭 `XEL_AUTO_TEAM_LINK`。面板进程启动只读的 `PassiveTeamLink`：只 `Receive()` `xel-uart`
+  快照里已经轮询到的 LINK 数据，恢复 `PeerOnline`、队友状态帧和队友位姿，**绝不发送 `LINK_SEND`，也不申请控制权**。
+- 面板的 `/api/state.peer_link` 改走 `UartClient` 的缓存 getter（原来读不到 `link_*` 属性，全是 `None`），
+  新增 `connected`：ESP32 报 `pair_state=1`、`pair_id≠0` 且 `answer_age_ms ≤ 500 ms` 为真；
+  `online` 仍是严格的新鲜队友帧语义。双机已配对但暂无队友帧时状态栏显示「队友已连接」。
+- 托管自动队友心跳过去靠 `CommandLine["LINK_SEND"]` 判断「策略已发帧」，但 `UartClient` 没有这个队列，
+  心跳会覆盖策略的 16 字节扩展帧。现在 `uart_client.send_link_data` 成功时递增本地 `_link_send_seq`，
+  `AutoTeamLink.Step` 看到序号变化就让出一个周期；直连 `IceLoongBits` 的 `CommandLine` 分支保持不变。
 
 !!! warning "队内链路注释与现状可能不一致（待验证）"
     `LunaPre/communication.py` 的类注释仍保留"真机 LINK 通道尚未适配、只验证了模拟器路径"
@@ -221,21 +256,23 @@ stty -F /dev/ttyTHS1 460800 cs8 -cstopb -parenb -crtscts clocal raw
 | --- | --- | --- | --- |
 | `Permission denied` 打开串口 | 用户不在 `dialout`、udev 规则未装 | `ls -l /dev/iceloong /dev/ttyUSB0`、`id` | `scripts/udev-gen.sh` 生成规则；`scripts/ensure_ttyTHS1_permissions.sh` 修权限 |
 | 找不到端口 | 设备未枚举 / udev 没建固定名 | `lsusb`、`dmesg` | 查 CH340/CP210x 驱动（`install_ch340_driver.sh`）；用 `--port` 显式指定 |
-| 帧全错/位姿全 INF | 波特率或固件版本不匹配 | 量 `460800`；读 `GET_POSE` 应答长度 | 上位机与固件必须配套（`Electronic-Design 7d1f986`） |
-| 位姿解析出 0 或乱码 | 新旧协议混用 | 应答应为 `1+20` 字节 | 确认固件 `GET_POSE` 是 5 轴版本；旧固件不能混用 |
+| 帧全错/位姿全 INF | 波特率或固件版本不匹配；新旧协议混用 | 看是否报 CRC/长度/`seq` 错误或 `BoardError(code, offset)` | 上位机与固件必须配套（`Electronic-Design 61ac378`）；CRC 错先查波特率与接线，`seq` 不匹配查是否有第二个进程在读写串口 |
+| 位姿解析出 0 或乱码 | TLV 顺序或长度不符 | `GET_POSE` 应答值应为 20 字节（5×float） | 确认固件是 61ac378 的 USART1 协议；不要用旧固件或旧上位机混搭 |
+| 灯一直亮红 `C` / 蓝 `L` | 四路帧或识别帧 0.5 s 无新帧；定位镜像或冻结 | `state.led_ack`、`/api/state` 的 `hailo`、`robot_pose_valid`、`raw pose` | 先看对应相机/识别/Hailo，再看主板位姿；按 PAGE 可临时关闭自动灯效 |
 | 周期只有 20–40 Hz | Jetson 上事务内 `flush()` | 看 `Comm.FlushAfterWrite` | 默认关；用 `comm_bench --noflush` 复核 |
 | 偶发 late / 漏拍 | USB/固件抖动、LINK 超时过大 | `late` 计数、复合帧 max | 降 `LinkPollHz`、压 `LinkTimeoutS`、慢变量降频；先看 max 再怀疑 Python |
 | 队内看不到队友 | ESP32 未配对/掉线 | `Bits.GetLinkStatus()` 的 `pair_state`/`answer_age_ms` | `BOOT`=刚上电、`LOST`=对端掉线；检查 ESP32 供电与天线 |
 | 弹射不发/连发白踢 | motion inhibit、电容未充电 | `GetMotionInhibit()`、调用间隔 | 核对许可状态、后端和请求间隔；保持现有运动保护 |
+| 托管面板 `peer_link` 全空 / 队友已配对但显示缺失 | 旧版面板读不到 `UartClient` 的 `link_*` 属性 | `/api/state.peer_link.connected`、`pair_state`、`answer_age_ms` | 升级到含 `PassiveTeamLink` 的提交；`connected=true` 但无帧时显示「队友已连接」属正常 |
+| 可选串口裁判行被拆成两次到达后漏掉 STOP | 旧版按整行 `readline()` 直接喂解码器（#106） | 裁判串口日志、`RefereeProvider` | 现会缓存半行并重试解码；单独到达的 `STOP` 不再丢 |
 | 电池电压一直 `None` | 固件 ADC 未就绪（≤1.0 V 哨兵） | `GetBatteryVoltage()`、固件版本 | 等固件采样或升级固件；不要用 0 V 判断没电 |
 
 !!! warning "协议版本必须成对切换"
-    `README.md` 明确：`v9.0.0-rc.1` 之后 IceLoong 切到 `Electronic-Design 7d1f986` 协议，
-    新版 `RESET_POSE=0x02`、`GET_POSE=0x03` 返回 **5 个 ESKF 状态值**，旧固件与新上位机
-    无法混用。`docs/comm_link_benchmark.md` 里记录的新协议固件却是 `GET_POSE=0x04`、
-    应答 `0x84 + 24 字节`，与本页代码里的 `0x03 + 20 字节` 不同——引用该报告的数字时
-    先确认它对应的固件 revision（**待验证**）。升级/回滚前先备份 `src/ReasonData/data/`，
-    上位机与固件一起切换。
+    当前 `main` 的 IceLoong 协议是 `Electronic-Design 61ac378` 的 USART1 序号 + TLV + CRC16，
+    `RESET_POSE=0x02`、`GET_POSE=0x03` 返 **5 个 ESKF 状态值（20 字节）**。`README.md`
+    里的 `7d1f986` 是上一代逐字节协议，和当前代码不兼容；`docs/comm_link_benchmark.md`
+    的吞吐/时延数字也是在旧协议下测的，换协议后没有重测（**待验证**）。升级/回滚前先备份
+    `src/ReasonData/data/`，上位机与固件一起切换。
 
 ## 延伸阅读
 

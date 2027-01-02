@@ -18,7 +18,10 @@
 | `src/ReasonData/data/dribble_calib.json` | 盘球电流标定（算法输入，不是纠偏旋钮） | 否 |
 | `src/ReasonData/data/Calibration/` | 相机内参/外参 | 否 |
 | `XEL_RUNTIME_DATA_DIR` | 覆盖运行数据目录，测试/多实例推荐 | 环境变量 |
-| `configs/<robot>.json` | 每台机器**实际在跑**的配置快照 | 是 |
+
+`Software` 主线的 `configs/` 配置快照目录已删除：现场配置只保留各机器 `src/ReasonData/data/config.json`
+（不入库），默认值由 `src/ReasonData/config.py` 定义；换机器/赛前备份直接备份 `data/` 目录，不要再找
+`configs/<robot>.json`。
 
 环境变量的使用边界（`AGENT.md`）：**只用于部署事实**（端口、主机、实例号、SIM/IL 选择），不用来纠偏运动或坐标数值；出现偏差先修算法，不要新增 `*_offset`/`*_scale` 类旋钮。
 
@@ -31,6 +34,11 @@
 5. 需要迁移时先把原文件保留为 `cfg.cache.json`。
 
 所以升级后 `config.json` 变短是**正常行为**，不是丢配置。反过来说：**自定义键必须先进入 `DEFAULT_CONFIG`**，否则下次启动就会被清掉。
+
+2027-01-01 的两处迁移要留意：
+
+- `Chassis.YawRateScale` 已删除（开环 1.3 倍率与旋转比例都不再用）；首次启动会把旧 `config.json` 备份成 `cfg.cache.json` 再剪掉该键，原值不会生效。**不要手工把它加回去**，那会被再次清掉。
+- 视觉模型用 `Vision.ModelName` 选择（如 `ArisuModel_v2.2n`）；旧的 1.2s TensorRT 配置在 Jetson 上自动换用 v2.2n。升级后看启动日志里的 `engine`/`batch`/`layout` 确认实际加载的模型。
 
 ### 常用配置段
 
@@ -65,27 +73,10 @@ cat src/ReasonData/data/config.json
 ls -l src/ReasonData/data/cfg.cache.json
 ```
 
-### 每机器人配置快照
-
-`configs/` 保存两台实际在跑的机器快照（`configs/README.md`）：
-
-| 文件 | 机器人 | `number` | `Bit` | `type` | 串口 |
-| --- | --- | --- | --- | --- | --- |
-| `eleos.json` | eleos | 2 | IL | OP | `/dev/ttyTHS1` |
-| `skemma.json` | skemma | 1 | IL | DP | `/dev/ttyTHS1` |
-
-用法是“备份后覆盖”，**不要跨机器 scp**（机器人编号、串口、后端、球门尺寸、曝光都是专属项）：
-
-```bash
-cp src/ReasonData/data/config.json /tmp/config.bak
-cp configs/eleos.json src/ReasonData/data/config.json
-# 重启面板/视觉后才生效；注意这是示例，执行前确认目标机器就是 eleos
-```
-
 ## 部署与开机自启
 
 !!! warning "先分清托管模式和直接模式"
-    当前 main 新增了常驻托管模式：`xel-uart` / `xel-vision` / `xel-panel` 三项用户服务保持串口、四相机和面板可用，策略用 `xel-run <策略.py>` 启动/切换；它不再是“策略与面板只能二选一”。下面两套 `main.service` 方式属于**直接模式**（SIM、开发机或未启用托管服务的机器）。混跑会抢设备。托管安装、权限/占领规则、回滚和尚未完成的台架验收见[托管运行时](managed-runtime.md)。
+    当前 main 是 Philia（Pi 5 + Hailo-8）与 Skemma（Jetson Orin Nano）的统一主线：常驻托管模式用 `xel-uart` / `xel-vision` / `xel-panel` 三项用户服务保持串口、四相机和面板可用，策略用 `xel-run <策略.py>` 启动/切换；它不再是“策略与面板只能二选一”。下面两套 `main.service` 方式属于**直接模式**（SIM、开发机或未启用托管服务的机器）。混跑会抢设备。托管安装、权限/占领规则、回滚和尚未完成的台架验收见[托管运行时](managed-runtime.md)。
 
 ### 仓库提供的两套安装方式
 
@@ -159,6 +150,8 @@ TimeoutStopSec=30     # 留给 safe_shutdown() 停底盘/关盘球/释放视觉
 | systemd 标准输出 | `journalctl -u main.service -f` | 服务启动失败、崩溃、重启原因 |
 | 应用日志 | `log/YYYYMM.log`（`ReasonData` 的 loguru 文件 sink） | 策略运行细节；5 MB 轮转、保留 1 天 |
 | 运行档案 | `log/runs/<UTC时间_PID_随机编号>/` | `metadata.json`、`events.jsonl`、`file_info.json`、`source/`，以及仅在写入/保存时有内容的 `trace.json`、`scene.coredumpy` |
+| 串口滚动遥测 | `log/uart/uart-<UTC开始>-<pid>-<段号>.jsonl(.gz)`（或 `XEL_RUNTIME_LOG_DIR/uart`） | `xel-uart` 的 battery/dribble 原始采样、约 1 Hz 快照、授权/健康/连接事件与原始警告；30 min/32 MiB 滚动，保留 24 h、总量 ≤384 MiB、最低剩余 768 MiB |
+| 托管服务日志 | `journalctl --user -u xel-uart -u xel-vision -u xel-panel -n 80 --no-pager` | 服务启动、Hailo 掉线/重启、串口占用与看门狗退出 |
 | 面板回放 | 控制面板「策略追踪」页 | 左侧轨迹与右侧 VizTracer 函数时间线双向定位；默认只记事件，Native 需显式开启 |
 | 离线 CLI | `cd src && python -m strategy_trace show <RUN_ID> --limit 50` | 不连机器人；也可 `export` / `import` `.xeltrace.zip`；旧 `tools.review` 已移除 |
 
@@ -215,7 +208,7 @@ docs/releases/
 [ ] CHANGELOG.md 的 [Unreleased] 已移到新版本
 [ ] docs/releases/vX.Y.Z.md 与 -usage.md 已写完
 [ ] README.md 的版本变更入口可点
-[ ] 配置快照 configs/*.json 与默认值无冲突
+[ ] 本机 src/ReasonData/data/config.json 与默认值无冲突（configs/ 快照目录已删除）
 [ ] 已知问题、未做的验证已如实写明
 [ ] git tag -a vX.Y.Z -m "Xelerators Software vX.Y.Z (YYYY-MM-DD)"
 [ ] git push origin main && git push origin vX.Y.Z
@@ -264,12 +257,15 @@ python -m pip install -r requirements.txt
 | 供电 | 面板概览或 `diagnose.py --info` 的电池电压 | 电压有效（低于约 1.0 V 是固件的“电池无效”哨兵）；电量足够整场 |
 | 相机 | 面板「视觉」页四路画面；`ls /dev/video*`、`ls -l /dev/v4l/by-path/` | 四路都在、方向正确、无黑屏/花屏 |
 | 标定 | `src/ReasonData/data/Calibration/` 文件齐全、面板标定页可读 | 四路外参存在且是这台机器的 |
-| 串口 | `sudo fuser /dev/ttyTHS1 /dev/ttyUSB0 2>/dev/null`；面板底层连接状态 | 只有一个占用者（策略）；`LINK_GET` 正常 |
+| 串口 | `sudo fuser /dev/ttyTHS1 /dev/ttyUSB0 2>/dev/null`；面板底层连接状态 | 只有一个占用者（策略或 `xel-uart`）；`LINK_GET` 正常；日志无 CRC/`BoardError`（USART1 帧与主板固件版本配套） |
+| 视觉模型 | 启动日志 `engine`/`batch`/`layout`；`Vision.ModelName` | 与预期版本一致（Jetson 默认 `ArisuModel_v2.2n`） |
+| 主板状态灯 | 车身上点阵灯色；`/api/state` 的 `status_led_enabled`/`led_ack` | 绿灯 `O` 呼吸=正常；红 `C` 查相机/识别帧，蓝 `L` 查定位；按过 PAGE 键会关闭自动灯效 |
 | 磁盘 | `df -h`；`Records/`、`log/` 占用 | 剩余空间充足（数据集录制默认要求 ≥5 GB） |
 | 服务 | `systemctl is-enabled main.service`、`systemctl is-active main.service` | 若走 systemd：enabled 且 active；若手动：无旧进程残留（`pgrep -f Lsh-Macau`） |
 | 进程互斥 | `ss -lun \| grep 5005`、`pgrep -f control_panel` | 没有第二套视觉/面板在抢资源 |
 | 日志 | `journalctl -u main.service -n 50`；`ls -lt log/` | 无配置校验错误、无循环重启 |
 | 安全配置 | `src/ReasonData/data/safety.json` | `MotionInhibit.Enabled=false`（或明确知道为什么开着） |
+| 托管服务（如已安装） | `systemctl --user is-active xel-uart xel-vision xel-panel`；面板概览页的服务状态 | 三项 active；`xel-panel` 监听 `0.0.0.0:8080`（局域网可开），`/api/state` 的 `owner` 与 `allow_motion` 符合预期；`xel-uart` 默认带 `--enable-motion` |
 
 ### 赛中（每局前/局间）
 
@@ -288,7 +284,8 @@ python -m pip install -r requirements.txt
 | --- | --- |
 | 安全停机 | `sudo systemctl stop main.service`（或 Ctrl+C），确认轮子/盘球停住 |
 | 留证 | 拷走 `log/runs/<本场>` 与 `journalctl -u main.service --since ...` 到本地 |
-| 配置快照 | 若本场调过参数，备份 `src/ReasonData/data/config.json`，评估是否更新 `configs/<robot>.json` |
+| 配置快照 | 若本场调过参数，备份 `src/ReasonData/data/config.json` 并在团队记录里写明改动（`configs/` 快照目录已删除） |
+| 串口遥测 | 如需复盘串口/授权事件，拷走 `log/uart/`（保留 24 h）；概览页可重启/停止 `xel-vision`、`xel-uart` |
 | 标定 | 换过相机/镜头/安装位置就重新标定；标定文件不进 git |
 | 版本记录 | 记录本场提交号（`git rev-parse --short HEAD`）与固件版本；有问题写进 `CHANGELOG.md` 的 Unreleased |
 | 收尾 | 关闭服务自启（如需运输/借出）、断电、相机盖盖好 |
@@ -301,6 +298,6 @@ python -m pip install -r requirements.txt
 | 服务反复重启 | `sudo systemctl stop main.service`，看 `journalctl -n 100`；确认 `main.py` 与入口文件仍在 |
 | 面板/策略抢资源 | 先停策略再开面板；复盘用 `--no-runtime --no-vision` |
 | 配置改坏 | 用 `cfg.cache.json` 或升级前备份恢复；重启策略 |
-| 固件/上位机不匹配 | 不要混跑：按发布说明把两边切到同一版本 |
+| 固件/上位机不匹配 | 不要混跑：当前需要 `Electronic-Design 61ac378` 的 USART1 协议与 `main` 配套；按发布说明把两边切到同一版本 |
 
 继续阅读：[快速开始](quickstart.md) · [调试与排障](debugging.md) · [控制面板](modules/panels.md) · [版本记录](changelog.md) · [架构总览](architecture.md)

@@ -1,6 +1,6 @@
 # Software 总览
 
-> 本页以 **2026-12-21 本地 `Software` main（`2c50e45`）** 为公开摘要基线，并补充 **2026-12-22 philia 的 `feat/navigation-follow-expression` 分支（`c9f749a`；本地等价 cherry-pick `1aaa8d9`）**。当前主线已经推进到**函数级策略追踪、常驻托管服务、速度曲线/诊断、连续 MLP 5.3**；曲线路径点是尚未合入的 philia 分支功能，下面会单独标明。涉及具体常量、协议或行为时，以仓库源码和实测记录为准。
+> 本页以 **2027-01-01 本地 `Software` main（`58e9900`）** 为公开摘要基线，并补充 **2026-12-22 philia 的 `feat/navigation-follow-expression` 分支（`c9f749a`；本地等价 cherry-pick `1aaa8d9`）**。当前主线已经推进到**函数级策略追踪、常驻托管服务与主板状态灯、速度曲线/直接物理轮速、连续 MLP 5.3、USART1 序号 + CRC16 串口协议、ArisuModel v2.2n**；曲线路径点是尚未合入的 philia 分支功能，下面会单独标明。涉及具体常量、协议或行为时，以仓库源码和实测记录为准。
 
 `Software` 是 Xelerators 的**现场运行时 + 策略主仓库**：从串口/相机取数、定位、冻结世界状态、决策、技能执行到面板复盘都在这里闭环。
 
@@ -12,6 +12,8 @@
 | **托管运行时** | 串口、四路视觉和面板作为三项用户服务常驻；`xel-run` 预检并登记策略，新策略抢占旧控制权 | [托管运行时](managed-runtime.md) |
 | **速度曲线与速度参数** | 区分请求、导航约束、下发轮速、实测速度；面板可预览/应用速度参数并给 token 授权 | [速度曲线与速度参数](speed-profile.md) |
 | **连续 MLP 5.3** | 108 维当前观测 + 五个 114 维历史槽，匿名底盘池化，输出连续机体系运动与盘球/射门请求 | [MLP 连续策略](modules/mlp.md) |
+| **直接物理轮速（无开环倍率）** | 轮速由 `vx/vy/wz` 按轮半径与底盘半径直接换算；Eleos 开环路径另有策略参数档 | [速度曲线与速度参数](speed-profile.md) |
+| **主板状态灯与 PAGE 开关** | 绿 `O`/红 `C`/蓝 `L`/红蓝交替由串口所有者自动驱动，PAGE 键切换；`peripheral.showLED` 仍可覆盖 | [托管运行时](managed-runtime.md)、[上下位机通信](modules/communication.md) |
 | **参数曲线路径点（philia 分支，未合并）** | `FollowExpression` 把受限参数表达式采样成场地位姿，安全规划后沿折线连续前视跟踪；中间采样点不停车 | [参数曲线路径点](follow-expression.md) |
 
 !!! tip "第一次来，只想排一次故障"
@@ -31,18 +33,20 @@
 
 ## 当前代码与运行环境
 
-| 维度 | 当前事实（本地 main `2c50e45`） |
+| 维度 | 当前事实（本地 main `58e9900`，2027-01-01） |
 |---|---|
 | 后端 | `RoboInfo.Bit` 取 `SIM` / `IL`；`ROBOCUPX_BITS` 可在运行时覆盖。ROS2/LD07/LD06 兼容运行时在 `legacy`，main 不安装或探测 ROS2 |
 | 视觉硬件 | 支持 Pi 5（8 GB）+ Hailo-8 的 Hailo 路径，以及 Jetson Orin Nano Super 等的 TensorRT/Tuna 路径；`RoboInfo.Rec` 包括 `AI`、`TI`、`XV`、`SY`、`BB` |
-| 串口 | IL 以 `Ports.IceLoongPort` 为准（如 `/dev/ttyUSB0`、`/dev/ttyTHS1`）；厂商协议已切到较新的 ESKF 状态格式，上位机与固件必须同批切换 |
+| 视觉模型 | Jetson `TunaIntelligence` 默认 `ArisuModel_v2.2n.engine`（480×640、batch 4、FP16、内置 NMS；旧 1.2s/2.0n/2.1n 配置会迁移）；球门颜色用推理同一张原图确认，证据不足时发布空结果 |
+| 串口 | IL 以 `Ports.IceLoongPort` 为准（如 `/dev/ttyUSB0`、`/dev/ttyTHS1`）；**USART1 序号 + TLV + CRC16 协议**（`Electronic-Design 61ac378`），上位机与固件必须同批切换 |
+| 速度 | `Chassis.MaxWheelRPM` 默认 1000、`TractionWheelSlewRate` 6000、`TurnTranslationMinScale` 0.85；开环与速度环都发物理轮端 RPM，`Chassis.YawRateScale` 已移除（首次读取旧配置会备份为 `cfg.cache.json` 并清理） |
 | 直接模式 | 仍保留：`python src/Lsh-Macau.py`、`python src/MLPStrategy.py`、`python src/control_panel.py`（SIM 和开发机） |
-| 托管模式 | `xel-uart` + `xel-vision` + `xel-panel` 常驻，`xel-run <策略.py>` 启动/切换策略；默认只读，三层服务不是旧文档能替代说明的 |
+| 托管模式 | `xel-uart` + `xel-vision` + `xel-panel` 常驻，`xel-run <策略.py>` 启动/切换策略；控制权为显式接管 + 待恢复栈（不按时间过期，轮速/盘球轴仍 150 ms），单元样例默认 `--enable-motion`，面板在 `0.0.0.0:8080` |
 | 曲线路径分支（非 main） | philia 的 `Software-follow-expression` 工作树在 `feat/navigation-follow-expression@c9f749a`；本地 API 快照在 `test/navigation-follow-expression@1aaa8d9`（同内容 cherry-pick，仅叠加 `navigation.py`、`skills/__init__.py`、新单测）。未合入 main，未接入 `Lsh-Macau.py` |
 | 旧分支说明 | `fix/turn-with-ball-pi5`、`refactor/pi5-jetson-architecture` 的“当前分支”台词和 1066/1082 测试数字属于历史快照，不再当作 main 当前验收结论；新记录看 `Software/docs/reviews/` |
 
 !!! warning "上位机与固件必须同批切换"
-    当前 IL 协议使用新的 `RESET_POSE/GET_POSE` 状态返回，不能再配旧固件；升级/回滚前备份 `src/ReasonData/data/`，并把上下位机一起切换。具体命令号和长度以 `Electronic-Design` 固件及 `Software/CHANGELOG.md` 为准。
+    当前 IL 协议是 `Electronic-Design 61ac378` 的 USART1 序号 + TLV + CRC16 帧，不再是旧的逐字节命令流；旧固件与新上位机互不相通（`HAND_SHAKE` 要单独发、应答必须按请求顺序回显同一 `seq`）。升级/回滚前备份 `src/ReasonData/data/`，并把上下位机一起切换。命令号与长度以[上下位机通信](modules/communication.md)和 `Electronic-Design` 的 `commands_zh-CN.md` 为准。
 
 ## 架构一眼看懂
 
@@ -85,7 +89,7 @@
 | 能力 | 一句话 | 入口 |
 |---|---|---|
 | 策略追踪 | VizTracer 函数时间线 + 轨迹双向定位、显式 cause、事件-only 导航复盘、coredumpy | [策略追踪](strategy-trace.md) |
-| 托管运行 | UART/视觉/面板常驻服务，`xel-run` 切换策略，150 ms 授权，MLP 预检 | [托管运行时](managed-runtime.md) |
+| 托管运行 | UART/视觉/面板常驻服务，`xel-run` 切换策略，显式接管 + 待恢复栈，轮速/盘球 150 ms 轴超时，MLP 预检 | [托管运行时](managed-runtime.md) |
 | 速度参数 | 默认值单一来源、copy-on-write 参数快照、预览/应用、只读诊断 | [速度曲线与速度参数](speed-profile.md) |
 | 参数曲线路径点（分支） | 受限表达式采样、终点 yaw、安全折线绕禁区、18 cm 前视/制动、2 s 无进展中止；仅 philia feature | [参数曲线路径点](follow-expression.md) |
 | 策略 | `Lsh-Macau.py` 主策略：持球/追球/防守、二点球与顶牛、队友协作 | [策略与运行时](modules/strategy.md) |
